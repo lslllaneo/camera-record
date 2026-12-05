@@ -112,6 +112,7 @@ class FloatingCameraService : LifecycleService() {
     private var focusRingView: View? = null
     private var zoomChip: TextView? = null
     private var alphaChip: TextView? = null
+    private var autoCaptureChip: TextView? = null
     private var actionLeftChip: TextView? = null
     private var shutterOuter: FrameLayout? = null
     private var shutterInner: View? = null
@@ -226,6 +227,12 @@ class FloatingCameraService : LifecycleService() {
         if (sessionManager.isBoundToRecordingService) {
             Log.w(TAG, "overlay blocked: recording service owns camera")
             toast("后台录像进行中，无法开启悬浮相机")
+            stopSelf()
+            return
+        }
+        if (sessionManager.isBoundToAutoCaptureService) {
+            Log.w(TAG, "overlay blocked: auto capture owns camera")
+            toast("自动盲拍运行中，请先停止")
             stopSelf()
             return
         }
@@ -797,6 +804,27 @@ class FloatingCameraService : LifecycleService() {
         }
         previewWrapper.addView(openAppBtn)
 
+        val autoPill = TextView(this).apply {
+            textSize = 10.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(COLOR_AMBER)
+            gravity = Gravity.CENTER
+            setPadding(dp(9f), dp(4f), dp(9f), dp(4f))
+            background = overlayCornerPillDrawable()
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                setMargins(0, 0, 0, dp(6f))
+            }
+            setOnClickListener {
+                startAutoCaptureFromOverlay()
+            }
+        }
+        previewWrapper.addView(autoPill)
+        autoCaptureChip = autoPill
+
         val resizeBtn = cornerIconButton(
             iconRes = R.drawable.ic_float_resize,
             description = "切换窗口大小",
@@ -940,6 +968,9 @@ class FloatingCameraService : LifecycleService() {
             chip.visibility = if (isStealthMode) View.VISIBLE else View.GONE
             chip.text = prefs.currentStealthAlphaLabel()
         }
+
+        val autoCfg = app.appSettings.state.value
+        autoCaptureChip?.text = "自动 ${autoCfg.autoIntervalSec}s×${autoCfg.autoShotsPerRound}"
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -1317,6 +1348,19 @@ class FloatingCameraService : LifecycleService() {
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         runCatching { startActivity(intent) }
+    }
+
+    private fun startAutoCaptureFromOverlay() {
+        val state = sessionManager.state.value
+        if (state.isRecording || state.isStartingRecording || isBursting) {
+            if (!isStealthMode) toast("请先结束当前拍摄")
+            return
+        }
+        // Release overlay camera ownership first, start AutoCaptureService while overlay
+        // window is still visible (Android 14/15 FGS exemption), then tear down overlay cleanly.
+        sessionManager.unbindOverlay(triggerHandback = false)
+        AutoCaptureService.start(this)
+        forceTeardown(skipCameraUnbind = true)
     }
 
     private fun flashShutterOverlay() {
@@ -1864,7 +1908,7 @@ class FloatingCameraService : LifecycleService() {
         forceTeardown()
     }
 
-    private fun forceTeardown() {
+    private fun forceTeardown(skipCameraUnbind: Boolean = false) {
         if (teardownCompleted) return
         teardownCompleted = true
         pendingTeardown = false
@@ -1879,7 +1923,7 @@ class FloatingCameraService : LifecycleService() {
         cancelledActions.forEach { it(false) }
         handler.removeCallbacksAndMessages(null)
 
-        if (sessionManager.isBoundToOverlay && sessionManager.state.value.isRecording) {
+        if (!skipCameraUnbind && sessionManager.isBoundToOverlay && sessionManager.state.value.isRecording) {
             sessionManager.stopRecording()
         }
 
@@ -1892,6 +1936,7 @@ class FloatingCameraService : LifecycleService() {
         focusRingView = null
         zoomChip = null
         alphaChip = null
+        autoCaptureChip = null
         actionLeftChip = null
         shutterOuter = null
         shutterInner = null
@@ -1906,7 +1951,9 @@ class FloatingCameraService : LifecycleService() {
         layoutParams = null
         expanded = false
 
-        sessionManager.unbindOverlayGracefully()
+        if (!skipCameraUnbind) {
+            sessionManager.unbindOverlayGracefully()
+        }
 
         if (startedForeground) {
             startedForeground = false
