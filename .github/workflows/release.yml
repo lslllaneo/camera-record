@@ -91,17 +91,25 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Decode release keystore (optional)
+      - name: Decode release keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         shell: bash
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > app/release.keystore
-            echo "KEYSTORE_FILE=${GITHUB_WORKSPACE}/app/release.keystore" >> "$GITHUB_ENV"
-          else
-            echo "No KEYSTORE_BASE64 secret configured; falling back to default signing."
+          missing=()
+          [ -z "$KEYSTORE_BASE64" ] && missing+=("KEYSTORE_BASE64")
+          [ -z "$KEYSTORE_PASSWORD" ] && missing+=("KEYSTORE_PASSWORD")
+          [ -z "$KEY_ALIAS" ] && missing+=("KEY_ALIAS")
+          [ -z "$KEY_PASSWORD" ] && missing+=("KEY_PASSWORD")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Missing required release signing secret(s): ${missing[*]}"
+            exit 1
           fi
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > app/release.keystore
+          echo "KEYSTORE_FILE=${GITHUB_WORKSPACE}/app/release.keystore" >> "$GITHUB_ENV"
 
       - name: Build Release APK
         env:
@@ -112,7 +120,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
 
-      - name: Prepare release APK file
+      - name: Prepare and verify release APK
         id: apk
         shell: bash
         run: |
@@ -120,6 +128,17 @@ jobs:
           VER_CODE="${{ needs.check-version.outputs.version_code }}"
           APK_NAME="Velum-v${VER_NAME}-${VER_CODE}-release.apk"
           cp app/build/outputs/apk/release/app-release.apk "${APK_NAME}"
+
+          APKSIGNER=$(ls -1 "${ANDROID_HOME}/build-tools"/*/apksigner | sort -V | tail -n1)
+          VERIFY_OUT=$("$APKSIGNER" verify -v --min-sdk-version 24 --print-certs "${APK_NAME}")
+          echo "$VERIFY_OUT"
+          echo "$VERIFY_OUT" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
+          echo "$VERIFY_OUT" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
+          if echo "$VERIFY_OUT" | grep -q "CN=Android Debug"; then
+            echo "::error::Release APK must not be signed with Android Debug certificate!"
+            exit 1
+          fi
+
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
