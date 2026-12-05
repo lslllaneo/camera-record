@@ -2,6 +2,7 @@ package com.record.camera.ui.camera
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -54,6 +55,7 @@ import androidx.compose.material.icons.rounded.GridOff
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Timer10
@@ -108,6 +110,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.record.camera.camera.CameraSessionManager
 import com.record.camera.camera.CaptureMode
+import com.record.camera.camera.FloatingCameraService
 import com.record.camera.camera.TimerOption
 import com.record.camera.data.MediaItemEntity
 import com.record.camera.data.MediaRepository
@@ -290,6 +293,38 @@ private fun CameraCaptureContent(
             delay(2200)
             sessionManager.clearStatusMessage()
         }
+    }
+
+    fun launchFloatingCamera() {
+        val activity = context as? Activity
+        FloatingCameraService.start(context)
+        activity?.moveTaskToBack(true)
+    }
+
+    val overlayPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (Settings.canDrawOverlays(context)) {
+            launchFloatingCamera()
+        } else {
+            sessionManager.postStatusMessage("未授予悬浮窗权限")
+        }
+    }
+
+    fun openFloatingCamera() {
+        if (state.isRecording || state.isStartingRecording || isBursting) {
+            sessionManager.postStatusMessage("请先结束当前拍摄")
+            return
+        }
+        if (!Settings.canDrawOverlays(context)) {
+            val settingsIntent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+            }
+            runCatching { overlayPermissionLauncher.launch(settingsIntent) }
+                .onFailure { sessionManager.postStatusMessage("当前设备不支持悬浮窗") }
+            return
+        }
+        launchFloatingCamera()
     }
 
     LaunchedEffect(focusPoint, state.desiredExposureIndex) {
@@ -604,6 +639,15 @@ private fun CameraCaptureContent(
                                     text = if (state.aspectRatio == AspectRatio.RATIO_4_3) "4:3" else "16:9",
                                     color = Color.White,
                                     style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+
+                            // Floating window camera
+                            IconButton(onClick = { openFloatingCamera() }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PictureInPictureAlt,
+                                    contentDescription = "悬浮窗相机",
+                                    tint = Color.White
                                 )
                             }
                         }

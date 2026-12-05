@@ -19,6 +19,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.record.camera.camera.FloatingCameraService
 import com.record.camera.ui.camera.CameraScreen
 import com.record.camera.ui.gallery.GalleryFilter
 import com.record.camera.ui.gallery.GalleryScreen
@@ -26,6 +27,12 @@ import com.record.camera.ui.theme.VelumTheme
 import com.record.camera.ui.viewer.ViewerScreen
 
 class MainActivity : ComponentActivity() {
+
+    override fun onResume() {
+        super.onResume()
+        // Returning to the full app UI always hands the camera back to the Activity.
+        FloatingCameraService.requestStop(this)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

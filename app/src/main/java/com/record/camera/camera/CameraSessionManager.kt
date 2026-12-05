@@ -3,6 +3,7 @@ package com.record.camera.camera
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.camera.core.AspectRatio
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -32,7 +33,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.File
@@ -80,6 +83,7 @@ class CameraSessionManager(
     private val appContext: Context,
     private val repository: MediaRepository
 ) {
+    private val TAG = "VelumCamera"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val captureExecutor = Executors.newSingleThreadExecutor()
 
@@ -96,13 +100,25 @@ class CameraSessionManager(
     private var activeImageCapture: ImageCapture? = null
 
     @Volatile
+    private var activeVideoCapture: VideoCapture<Recorder>? = null
+
+    @Volatile
     private var activeRecording: Recording? = null
 
     @Volatile
     private var currentSurfaceProvider: Preview.SurfaceProvider? = null
 
     @Volatile
-    private var isBoundToRecordingService: Boolean = false
+    internal var isBoundToRecordingService: Boolean = false
+        private set
+
+    /**
+     * True while the floating overlay window owns CameraX. The Activity must not
+     * rebind while this is set, otherwise it would steal the camera from the overlay.
+     */
+    @Volatile
+    var isBoundToOverlay: Boolean = false
+        private set
 
     fun attachPreviewSurface(provider: Preview.SurfaceProvider) {
         currentSurfaceProvider = provider
@@ -210,6 +226,22 @@ class CameraSessionManager(
         activeCamera?.cameraControl?.setZoomRatio(clamped)
     }
 
+    fun cycleQuickZoom(): Float {
+        val st = _state.value
+        val stops = buildList {
+            if (st.minZoomRatio <= 0.75f) add(st.minZoomRatio)
+            add(1f.coerceIn(st.minZoomRatio, st.maxZoomRatio))
+            if (st.maxZoomRatio >= 1.9f) add(2f.coerceAtMost(st.maxZoomRatio))
+            if (st.maxZoomRatio >= 2.9f) add(3f.coerceAtMost(st.maxZoomRatio))
+        }.distinctBy { (it * 10f).toInt() }
+
+        if (stops.size <= 1) return st.currentZoomRatio
+        val current = st.currentZoomRatio
+        val next = stops.firstOrNull { it > current + 0.15f } ?: stops.first()
+        setUserZoomRatio(next)
+        return next
+    }
+
     fun setUserExposureIndex(index: Int) {
         val range = _state.value.exposureRange
         if (range.first >= range.last) return
@@ -275,17 +307,133 @@ class CameraSessionManager(
      * Binds Preview + ImageCapture + VideoCapture to the Activity's lifecycle when NOT recording.
      */
     fun bindForInteractivePreview(lifecycleOwner: LifecycleOwner) {
+        if (isBoundToOverlay) return
         if (isBoundToRecordingService || _state.value.isRecording || _state.value.isStartingRecording) {
             // Recording service owns CameraX right now; just make sure preview surface is attached.
             currentSurfaceProvider?.let { activePreview?.surfaceProvider = it }
             return
         }
 
+        bindCamera(
+            owner = lifecycleOwner,
+            includeImageCapture = true,
+            guard = {
+                !isBoundToOverlay && !isBoundToRecordingService &&
+                    !_state.value.isRecording && !_state.value.isStartingRecording
+            },
+            onFailure = {
+                postStatusMessage("相机初始化失败: ${it.localizedMessage ?: "未知错误"}")
+            }
+        )
+    }
+
+    /**
+     * Binds Preview + ImageCapture + VideoCapture to the floating overlay service.
+     * The overlay becomes the sole camera host until [unbindOverlay] is called.
+     *
+     * When [hasVisiblePreview] is false (docked stealth mode), Preview's surfaceProvider
+     * is intentionally left null so CameraX opens CaptureSession immediately for
+     * ImageCapture/VideoCapture instead of stalling on a GONE PreviewView's SurfaceTexture.
+     */
+    fun bindForOverlay(
+        lifecycleOwner: LifecycleOwner,
+        hasVisiblePreview: Boolean = true,
+        onReady: (Boolean) -> Unit = {}
+    ) {
+        if (isBoundToRecordingService || (_state.value.isRecording && !isBoundToOverlay)) {
+            onReady(false)
+            return
+        }
+
+        if (!hasVisiblePreview) {
+            currentSurfaceProvider = null
+        }
+
+        isBoundToOverlay = true
+        bindCamera(
+            owner = lifecycleOwner,
+            includeImageCapture = true,
+            attachPreview = hasVisiblePreview,
+            guard = { isBoundToOverlay && !isBoundToRecordingService },
+            onReady = { ready ->
+                if (!ready && !_state.value.isRecording && !_state.value.isStartingRecording) {
+                    isBoundToOverlay = false
+                }
+                onReady(ready)
+            },
+            onFailure = {
+                if (!_state.value.isRecording && !_state.value.isStartingRecording) {
+                    isBoundToOverlay = false
+                }
+                onReady(false)
+            }
+        )
+    }
+
+    fun unbindOverlay(triggerHandback: Boolean = true) {
+        val wasBound = isBoundToOverlay
+        isBoundToOverlay = false
+        if (!wasBound && activeCamera == null) {
+            if (triggerHandback) {
+                _state.update { it.copy(handbackTrigger = it.handbackTrigger + 1) }
+            }
+            return
+        }
+        activePreview?.surfaceProvider = null
+        activeCamera = null
+        activePreview = null
+        activeImageCapture = null
+        activeVideoCapture = null
+        val cameraProviderFuture = ProcessCameraProvider.getInstance(appContext)
+        cameraProviderFuture.addListener(
+            {
+                if (activeCamera == null && !isBoundToOverlay && !isBoundToRecordingService) {
+                    runCatching { cameraProviderFuture.get().unbindAll() }
+                }
+                if (triggerHandback) {
+                    _state.update { it.copy(handbackTrigger = it.handbackTrigger + 1) }
+                }
+            },
+            ContextCompat.getMainExecutor(appContext)
+        )
+    }
+
+    /**
+     * Stops overlay recording (if any) first, then releases CameraX so the Activity
+     * can take the camera back.
+     */
+    fun unbindOverlayGracefully() {
+        val st = _state.value
+        if (isBoundToOverlay && (st.isRecording || st.isStartingRecording)) {
+            stopRecording()
+            scope.launch {
+                withTimeoutOrNull(2500L) {
+                    state.first { !it.isRecording && !it.isStartingRecording }
+                }
+                unbindOverlay(triggerHandback = true)
+            }
+        } else {
+            unbindOverlay(triggerHandback = true)
+        }
+    }
+
+    /**
+     * Shared CameraX binding used by the Activity, the recording service and the overlay.
+     */
+    private fun bindCamera(
+        owner: LifecycleOwner,
+        includeImageCapture: Boolean,
+        attachPreview: Boolean = true,
+        guard: () -> Boolean = { true },
+        onReady: (Boolean) -> Unit = {},
+        onFailure: (Throwable) -> Unit = {}
+    ) {
         val cameraProviderFuture = ProcessCameraProvider.getInstance(appContext)
         val mainExecutor = ContextCompat.getMainExecutor(appContext)
 
         cameraProviderFuture.addListener({
-            if (isBoundToRecordingService || _state.value.isRecording || _state.value.isStartingRecording) {
+            if (!guard()) {
+                onReady(false)
                 return@addListener
             }
             runCatching {
@@ -307,45 +455,57 @@ class CameraSessionManager(
                 val preview = Preview.Builder()
                     .setResolutionSelector(resolutionSelector)
                     .build()
-                    .also { it.surfaceProvider = currentSurfaceProvider }
+                    .also { it.surfaceProvider = if (attachPreview) currentSurfaceProvider else null }
 
-                val imgCapture = ImageCapture.Builder()
-                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                    .setResolutionSelector(resolutionSelector)
-                    .setFlashMode(st.flashMode)
-                    .build()
+                val imgCapture = if (includeImageCapture) {
+                    ImageCapture.Builder()
+                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                        .setResolutionSelector(resolutionSelector)
+                        .setFlashMode(st.flashMode)
+                        .build()
+                } else {
+                    null
+                }
 
                 val recorder = Recorder.Builder()
                     .setQualitySelector(
-                        QualitySelector.from(
-                            Quality.FHD,
-                            FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)
+                        QualitySelector.fromOrderedList(
+                            listOf(Quality.FHD, Quality.HD, Quality.SD),
+                            FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
                         )
                     )
                     .build()
                 val vidCapture = VideoCapture.withOutput(recorder)
 
+                val useCases = mutableListOf<androidx.camera.core.UseCase>(preview, vidCapture)
+                imgCapture?.let { useCases.add(it) }
+
                 cameraProvider.unbindAll()
                 val boundCamera = cameraProvider.bindToLifecycle(
-                    lifecycleOwner,
+                    owner,
                     selector,
-                    preview,
-                    imgCapture,
-                    vidCapture
+                    *useCases.toTypedArray()
                 )
 
                 activeCamera = boundCamera
                 activePreview = preview
                 activeImageCapture = imgCapture
-                observeCameraInfo(boundCamera, lifecycleOwner)
+                activeVideoCapture = vidCapture
+                observeCameraInfo(boundCamera, owner)
                 reapplyHardwareSettings()
+                onReady(true)
             }.onFailure {
-                postStatusMessage("相机初始化失败: ${it.localizedMessage ?: "未知错误"}")
+                Log.w(TAG, "CameraX binding failed", it)
+                onFailure(it)
             }
         }, mainExecutor)
     }
 
     fun startBackgroundSafeRecording(hasAudioPermission: Boolean) {
+        if (isBoundToOverlay) {
+            postStatusMessage("请先关闭悬浮窗相机")
+            return
+        }
         if (_state.value.isRecording || _state.value.isStartingRecording) return
         _state.update { it.copy(isStartingRecording = true) }
 
@@ -364,139 +524,158 @@ class CameraSessionManager(
         onRecordingFinished: () -> Unit
     ) {
         isBoundToRecordingService = true
-        val cameraProviderFuture = ProcessCameraProvider.getInstance(appContext)
+
+        bindCamera(
+            owner = serviceLifecycleOwner,
+            includeImageCapture = false,
+            guard = { !isBoundToOverlay },
+            onReady = {
+                val vidCapture = activeVideoCapture
+                if (vidCapture == null) {
+                    failRecordingStart(null, onRecordingFinished)
+                } else {
+                    beginRecording(
+                        vidCapture = vidCapture,
+                        hasAudioPermission = hasAudioPermission,
+                        onTickNotification = onTickNotification,
+                        onRecordingFinished = onRecordingFinished
+                    )
+                }
+            },
+            onFailure = { failRecordingStart(it, onRecordingFinished) }
+        )
+    }
+
+    /**
+     * Starts recording directly on the overlay-owned VideoCapture, without a
+     * separate foreground service, so the floating window can record.
+     */
+    @SuppressLint("MissingPermission")
+    fun startOverlayRecording(
+        hasAudioPermission: Boolean,
+        onTickNotification: (durationMs: Long, isPaused: Boolean) -> Unit,
+        onRecordingFinished: () -> Unit
+    ) {
+        val st = _state.value
+        if (!isBoundToOverlay || st.isRecording || st.isStartingRecording) {
+            onRecordingFinished()
+            return
+        }
+        val vidCapture = activeVideoCapture
+        if (vidCapture == null) {
+            postStatusMessage("相机尚未就绪")
+            onRecordingFinished()
+            return
+        }
+        _state.update { it.copy(isStartingRecording = true) }
+        beginRecording(
+            vidCapture = vidCapture,
+            hasAudioPermission = hasAudioPermission,
+            onTickNotification = onTickNotification,
+            onRecordingFinished = onRecordingFinished
+        )
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun beginRecording(
+        vidCapture: VideoCapture<Recorder>,
+        hasAudioPermission: Boolean,
+        onTickNotification: (durationMs: Long, isPaused: Boolean) -> Unit,
+        onRecordingFinished: () -> Unit
+    ) {
         val mainExecutor = ContextCompat.getMainExecutor(appContext)
+        val targetFile = repository.createVideoFile()
+        val outputOptions = FileOutputOptions.Builder(targetFile).build()
+        val pendingRecording = vidCapture.output
+            .prepareRecording(appContext, outputOptions)
+            .let { if (hasAudioPermission) it.withAudioEnabled() else it }
 
-        cameraProviderFuture.addListener({
-            runCatching {
-                val cameraProvider = cameraProviderFuture.get()
-                val st = _state.value
-                val selector = CameraSelector.Builder()
-                    .requireLensFacing(st.lensFacing)
-                    .build()
+        var lastNotifiedSec = -1L
 
-                val resolutionSelector = ResolutionSelector.Builder()
-                    .setAspectRatioStrategy(
-                        AspectRatioStrategy(
-                            st.aspectRatio,
-                            AspectRatioStrategy.FALLBACK_RULE_AUTO
+        activeRecording = pendingRecording.start(mainExecutor) { event ->
+            when (event) {
+                is VideoRecordEvent.Start -> {
+                    _state.update {
+                        it.copy(
+                            isRecording = true,
+                            isStartingRecording = false,
+                            isPaused = false,
+                            recordingDurationMs = 0L
                         )
-                    )
-                    .build()
+                    }
+                    onTickNotification(0L, false)
+                }
 
-                val preview = Preview.Builder()
-                    .setResolutionSelector(resolutionSelector)
-                    .build()
-                    .also { it.surfaceProvider = currentSurfaceProvider }
+                is VideoRecordEvent.Pause -> {
+                    _state.update { it.copy(isPaused = true) }
+                    onTickNotification(_state.value.recordingDurationMs, true)
+                }
 
-                val recorder = Recorder.Builder()
-                    .setQualitySelector(
-                        QualitySelector.from(
-                            Quality.FHD,
-                            FallbackStrategy.lowerQualityOrHigherThan(Quality.HD)
-                        )
-                    )
-                    .build()
-                val vidCapture = VideoCapture.withOutput(recorder)
+                is VideoRecordEvent.Resume -> {
+                    _state.update { it.copy(isPaused = false) }
+                    onTickNotification(_state.value.recordingDurationMs, false)
+                }
 
-                cameraProvider.unbindAll()
-                val boundCamera = cameraProvider.bindToLifecycle(
-                    serviceLifecycleOwner,
-                    selector,
-                    preview,
-                    vidCapture
-                )
-
-                activeCamera = boundCamera
-                activePreview = preview
-                activeImageCapture = null
-                observeCameraInfo(boundCamera, serviceLifecycleOwner)
-                reapplyHardwareSettings()
-
-                val targetFile = repository.createVideoFile()
-                val outputOptions = FileOutputOptions.Builder(targetFile).build()
-                val pendingRecording = vidCapture.output
-                    .prepareRecording(appContext, outputOptions)
-                    .let { if (hasAudioPermission) it.withAudioEnabled() else it }
-
-                var lastNotifiedSec = -1L
-
-                activeRecording = pendingRecording.start(mainExecutor) { event ->
-                    when (event) {
-                        is VideoRecordEvent.Start -> {
-                            _state.update {
-                                it.copy(
-                                    isRecording = true,
-                                    isStartingRecording = false,
-                                    isPaused = false,
-                                    recordingDurationMs = 0L
-                                )
-                            }
-                            onTickNotification(0L, false)
-                        }
-
-                        is VideoRecordEvent.Pause -> {
-                            _state.update { it.copy(isPaused = true) }
-                            onTickNotification(_state.value.recordingDurationMs, true)
-                        }
-
-                        is VideoRecordEvent.Resume -> {
-                            _state.update { it.copy(isPaused = false) }
-                            onTickNotification(_state.value.recordingDurationMs, false)
-                        }
-
-                        is VideoRecordEvent.Status -> {
-                            val durationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
-                            _state.update { it.copy(recordingDurationMs = durationMs) }
-                            val sec = durationMs / 1000L
-                            if (sec != lastNotifiedSec) {
-                                lastNotifiedSec = sec
-                                onTickNotification(durationMs, _state.value.isPaused)
-                            }
-                        }
-
-                        is VideoRecordEvent.Finalize -> {
-                            val finalDurationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
-                            activeRecording = null
-                            isBoundToRecordingService = false
-                            _state.update {
-                                it.copy(
-                                    isRecording = false,
-                                    isStartingRecording = false,
-                                    isPaused = false,
-                                    recordingDurationMs = 0L,
-                                    handbackTrigger = it.handbackTrigger + 1
-                                )
-                            }
-
-                            if (!event.hasError()) {
-                                scope.launch {
-                                    repository.registerCapturedVideo(targetFile, finalDurationMs)
-                                    postStatusMessage("视频已存入私有暗房")
-                                }
-                            } else {
-                                targetFile.delete()
-                                postStatusMessage("录像保存失败")
-                            }
-                            onRecordingFinished()
-                        }
+                is VideoRecordEvent.Status -> {
+                    val durationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
+                    _state.update { it.copy(recordingDurationMs = durationMs) }
+                    val sec = durationMs / 1000L
+                    if (sec != lastNotifiedSec) {
+                        lastNotifiedSec = sec
+                        onTickNotification(durationMs, _state.value.isPaused)
                     }
                 }
-            }.onFailure {
-                isBoundToRecordingService = false
-                activeRecording = null
-                _state.update {
-                    it.copy(
-                        isRecording = false,
-                        isStartingRecording = false,
-                        isPaused = false,
-                        handbackTrigger = it.handbackTrigger + 1
-                    )
+
+                is VideoRecordEvent.Finalize -> {
+                    val finalDurationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
+                    activeRecording = null
+                    isBoundToRecordingService = false
+                    val shouldHandback = !isBoundToOverlay
+                    _state.update {
+                        it.copy(
+                            isRecording = false,
+                            isStartingRecording = false,
+                            isPaused = false,
+                            recordingDurationMs = 0L,
+                            handbackTrigger = if (shouldHandback) it.handbackTrigger + 1 else it.handbackTrigger
+                        )
+                    }
+
+                    if (!event.hasError()) {
+                        scope.launch {
+                            repository.registerCapturedVideo(targetFile, finalDurationMs)
+                            postStatusMessage("视频已存入私有暗房")
+                        }
+                    } else {
+                        targetFile.delete()
+                        postStatusMessage("录像保存失败")
+                    }
+                    onRecordingFinished()
                 }
-                postStatusMessage("无法启动录像: ${it.localizedMessage ?: "未知错误"}")
-                onRecordingFinished()
             }
-        }, mainExecutor)
+        }
+    }
+
+    private fun failRecordingStart(
+        error: Throwable?,
+        onRecordingFinished: () -> Unit
+    ) {
+        isBoundToRecordingService = false
+        activeRecording = null
+        _state.update {
+            it.copy(
+                isRecording = false,
+                isStartingRecording = false,
+                isPaused = false,
+                handbackTrigger = it.handbackTrigger + 1
+            )
+        }
+        if (error != null) {
+            postStatusMessage("无法启动录像: ${error.localizedMessage ?: "未知错误"}")
+        } else {
+            postStatusMessage("无法启动录像: 相机未就绪")
+        }
+        onRecordingFinished()
     }
 
     fun togglePauseRecording() {
@@ -542,8 +721,10 @@ class CameraSessionManager(
 
                 override fun onError(exception: ImageCaptureException) {
                     targetFile.delete()
-                    postStatusMessage("拍照失败: ${exception.localizedMessage ?: "请重试"}")
-                    onComplete(false)
+                    scope.launch {
+                        postStatusMessage("拍照失败: ${exception.localizedMessage ?: "请重试"}")
+                        onComplete(false)
+                    }
                 }
             }
         )
