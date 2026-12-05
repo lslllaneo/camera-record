@@ -108,7 +108,7 @@ jobs:
             echo "::error::Missing required release signing secret(s): ${missing[*]}"
             exit 1
           fi
-          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > app/release.keystore
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > app/release.keystore
           echo "KEYSTORE_FILE=${GITHUB_WORKSPACE}/app/release.keystore" >> "$GITHUB_ENV"
 
       - name: Build Release APK
