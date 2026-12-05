@@ -92,11 +92,16 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Decode release keystore (optional)
-        if: ${{ secrets.KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         shell: bash
         run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/release.keystore
-          echo "KEYSTORE_FILE=${GITHUB_WORKSPACE}/app/release.keystore" >> "$GITHUB_ENV"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > app/release.keystore
+            echo "KEYSTORE_FILE=${GITHUB_WORKSPACE}/app/release.keystore" >> "$GITHUB_ENV"
+          else
+            echo "No KEYSTORE_BASE64 secret configured; falling back to default signing."
+          fi
 
       - name: Build Release APK
         env:
