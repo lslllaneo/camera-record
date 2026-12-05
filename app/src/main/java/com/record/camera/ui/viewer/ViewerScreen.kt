@@ -1,8 +1,9 @@
 package com.record.camera.ui.viewer
 
-import android.net.Uri
-import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -36,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.BurstMode
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -64,6 +66,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,16 +78,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.MediaItem
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.record.camera.data.MediaItemEntity
 import com.record.camera.data.MediaRepository
@@ -97,6 +98,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.abs
 
 @Composable
 fun ViewerScreen(
@@ -105,7 +107,7 @@ fun ViewerScreen(
     activeFilter: GalleryFilter = GalleryFilter.ALL,
     onBack: () -> Unit
 ) {
-    val allItems by repository.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
+    val loadedItems by repository.observeAll().collectAsStateWithLifecycle(initialValue = null)
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -114,6 +116,11 @@ fun ViewerScreen(
     val extra = VelumThemeTokens.extra
 
     var showChrome by remember { mutableStateOf(true) }
+    // Video playback preferences persist across swipes in the same viewing session.
+    // Defaults to muted on first play (Option C).
+    var isVideoMuted by rememberSaveable { mutableStateOf(true) }
+    var videoPlaybackSpeed by rememberSaveable { mutableFloatStateOf(1f) }
+
     // Pending-delete items for zero-popup instant culling with Undo!
     var pendingDeleteMap by remember { mutableStateOf<Map<Long, MediaItemEntity>>(emptyMap()) }
 
@@ -127,6 +134,18 @@ fun ViewerScreen(
                 }
             }
         }
+    }
+
+    // Wait for Room's initial emission before deciding the list is empty;
+    // otherwise frame 1 sees emptyList() and immediately pops back to GalleryScreen.
+    val allItems = loadedItems
+    if (allItems == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        )
+        return
     }
 
     val burstCounts = remember(allItems) {
@@ -152,7 +171,7 @@ fun ViewerScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(colors.background)
+                .background(Color.Black)
         )
         LaunchedEffect(allItems.isNotEmpty(), pendingDeleteMap.isNotEmpty()) {
             if (allItems.isEmpty() || pendingDeleteMap.isEmpty()) {
@@ -223,42 +242,61 @@ fun ViewerScreen(
         }
     }
 
-    val chromeBg = colors.background
-    val topBarGradient = listOf(chromeBg.copy(alpha = 0.94f), chromeBg.copy(alpha = 0.72f), Color.Transparent)
-    val bottomDeckGradient = listOf(Color.Transparent, chromeBg.copy(alpha = 0.88f), chromeBg.copy(alpha = 0.98f))
+    val topBarGradient = listOf(Color.Black.copy(alpha = 0.78f), Color.Black.copy(alpha = 0.36f), Color.Transparent)
+    val bottomDeckGradient = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f), Color.Black.copy(alpha = 0.92f))
+    val chromeFg = Color.White
+    val chromeSubtle = Color.White.copy(alpha = 0.72f)
 
     Scaffold(
-        containerColor = chromeBg,
+        containerColor = Color.Black,
         snackbarHost = {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.padding(bottom = if (showChrome) 142.dp else 16.dp)
+                modifier = Modifier.padding(
+                    bottom = when {
+                        !showChrome -> 20.dp
+                        currentItem.mediaType == MediaType.VIDEO -> 216.dp
+                        else -> 148.dp
+                    }
+                )
             )
         }
     ) { _ ->
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(chromeBg)
+                .background(Color.Black)
         ) {
             // Main Swipable Pager
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
-                key = { index -> visibleItems[index].id }
+                key = { index -> visibleItems.getOrNull(index)?.id ?: index }
             ) { page ->
-                val item = visibleItems[page]
+                val item = visibleItems.getOrNull(page) ?: return@HorizontalPager
                 val isCurrentPage = page == pagerState.currentPage
                 if (item.mediaType == MediaType.VIDEO) {
-                    VideoPlayerPage(
+                    ModernVideoPlayer(
                         filePath = item.filePath,
                         isActive = isCurrentPage,
-                        chromeVisible = showChrome
+                        chromeVisible = showChrome,
+                        isMuted = isVideoMuted,
+                        playbackSpeed = videoPlaybackSpeed,
+                        onToggleMute = { isVideoMuted = !isVideoMuted },
+                        onCycleSpeed = {
+                            videoPlaybackSpeed = when {
+                                videoPlaybackSpeed < 1.25f -> 1.5f
+                                videoPlaybackSpeed < 1.75f -> 2.0f
+                                else -> 1.0f
+                            }
+                        },
+                        onChromeVisibleChange = { showChrome = it }
                     )
                 } else {
                     ZoomablePhotoPage(
                         filePath = item.filePath,
-                        onSingleTap = { showChrome = !showChrome }
+                        onSingleTap = { showChrome = !showChrome },
+                        onSwipeDownDismiss = onBack
                     )
                 }
             }
@@ -282,7 +320,7 @@ fun ViewerScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "返回",
-                            tint = colors.onBackground
+                            tint = chromeFg
                         )
                     }
 
@@ -290,12 +328,12 @@ fun ViewerScreen(
                         Text(
                             text = Formatters.formatFullDateTime(currentItem.createdAt),
                             style = MaterialTheme.typography.titleMedium,
-                            color = colors.onBackground
+                            color = chromeFg
                         )
                         Text(
                             text = "${pagerState.currentPage + 1}/${visibleItems.size} · ${if (currentItem.mediaType == MediaType.VIDEO) "视频" else "照片"} · ${Formatters.formatFileSize(currentItem.fileSizeBytes)}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant
+                            color = chromeSubtle
                         )
                     }
 
@@ -331,7 +369,7 @@ fun ViewerScreen(
                             shape = RoundedCornerShape(16.dp),
                             color = extra.emerald.copy(alpha = 0.16f),
                             border = androidx.compose.foundation.BorderStroke(1.dp, extra.emerald.copy(alpha = 0.5f)),
-                            modifier = Modifier.padding(end = 10.dp)
+                            modifier = Modifier.padding(end = 4.dp)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -352,6 +390,23 @@ fun ViewerScreen(
                             }
                         }
                     }
+
+                    IconButton(
+                        onClick = {
+                            val opened = MediaShareHelper.openExternally(context, currentItem)
+                            if (!opened) {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("未找到可打开此文件的系统应用")
+                                }
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = "用系统应用打开",
+                            tint = chromeFg
+                        )
+                    }
                 }
             }
 
@@ -367,7 +422,7 @@ fun ViewerScreen(
                         .fillMaxWidth()
                         .background(Brush.verticalGradient(colors = bottomDeckGradient))
                         .navigationBarsPadding()
-                        .padding(top = 16.dp, bottom = 12.dp)
+                        .padding(top = 14.dp, bottom = 10.dp)
                 ) {
                     // Filmstrip Thumbnail Scroller
                     LazyRow(
@@ -394,7 +449,7 @@ fun ViewerScreen(
                                         color = when {
                                             isCurrent -> extra.accent
                                             isSameBurst -> extra.accent.copy(alpha = 0.45f)
-                                            else -> extra.borderSubtle
+                                            else -> Color.White.copy(alpha = 0.22f)
                                         },
                                         shape = RoundedCornerShape(8.dp)
                                     )
@@ -442,7 +497,7 @@ fun ViewerScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     // Quick Cull Actions: Instant Delete (Undo) | Favorite | Share | Export
                     Row(
@@ -462,7 +517,7 @@ fun ViewerScreen(
                         CullActionButton(
                             icon = if (currentItem.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                             label = if (currentItem.isFavorite) "已标星" else "标星",
-                            tint = if (currentItem.isFavorite) extra.accent else colors.onBackground,
+                            tint = if (currentItem.isFavorite) extra.accent else chromeFg,
                             onClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 scope.launch { repository.toggleFavorite(currentItem) }
@@ -472,7 +527,7 @@ fun ViewerScreen(
                         CullActionButton(
                             icon = Icons.Rounded.Share,
                             label = "分享",
-                            tint = colors.onBackground,
+                            tint = chromeFg,
                             onClick = { MediaShareHelper.shareItem(context, currentItem) }
                         )
 
@@ -489,7 +544,7 @@ fun ViewerScreen(
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (currentItem.isExported) colors.surfaceVariant else colors.primary,
+                                containerColor = if (currentItem.isExported) Color.White.copy(alpha = 0.14f) else colors.primary,
                                 contentColor = if (currentItem.isExported) extra.emerald else colors.onPrimary
                             ),
                             shape = RoundedCornerShape(22.dp),
@@ -514,32 +569,67 @@ fun ViewerScreen(
 }
 
 /**
- * Supports:
- * - Pinch-to-zoom directly from 1x (two fingers consume gesture smoothly)
- * - Panning when zoomed > 1x (leaves single-finger horizontal swipe free for HorizontalPager at 1x)
- * - Double-tap to zoom 1x <-> 2.5x
- * - Single-tap to toggle immersive chrome visibility
+ * Smooth zoomable photo page:
+ * - Animated double-tap zoom (1x <-> 2.5x) centered towards the tapped position
+ * - Two-finger pinch zoom & bounded pan (never pans off into black void)
+ * - Single-tap toggles immersive chrome
+ * - Gentle downward swipe when unzoomed returns to the vault grid
  */
 @Composable
 private fun ZoomablePhotoPage(
     filePath: String,
-    onSingleTap: () -> Unit
+    onSingleTap: () -> Unit,
+    onSwipeDownDismiss: () -> Unit
 ) {
-    var scale by remember(filePath) { mutableFloatStateOf(1f) }
-    var offset by remember(filePath) { mutableStateOf(Offset.Zero) }
+    val scope = rememberCoroutineScope()
+    val dismissThresholdPx = with(LocalDensity.current) { 110.dp.toPx() }
+
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    val scaleAnim = remember(filePath) { Animatable(1f) }
+    val offsetXAnim = remember(filePath) { Animatable(0f) }
+    val offsetYAnim = remember(filePath) { Animatable(0f) }
+    var dismissDragY by remember(filePath) { mutableFloatStateOf(0f) }
+
+    fun clampOffset(x: Float, y: Float, scale: Float): Offset {
+        if (scale <= 1.02f || containerSize.width <= 0 || containerSize.height <= 0) {
+            return Offset.Zero
+        }
+        val maxX = (containerSize.width * (scale - 1f)) / 2f
+        val maxY = (containerSize.height * (scale - 1f)) / 2f
+        return Offset(
+            x = x.coerceIn(-maxX, maxX),
+            y = y.coerceIn(-maxY, maxY)
+        )
+    }
+
+    val dismissProgress = (dismissDragY / (dismissThresholdPx * 2f)).coerceIn(0f, 1f)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(Color.Black.copy(alpha = (1f - dismissProgress * 0.5f).coerceIn(0.4f, 1f)))
+            .onSizeChanged { containerSize = it }
             .pointerInput(filePath) {
                 detectTapGestures(
                     onTap = { onSingleTap() },
-                    onDoubleTap = {
-                        if (scale > 1.05f) {
-                            scale = 1f
-                            offset = Offset.Zero
-                        } else {
-                            scale = 2.5f
+                    onDoubleTap = { tapOffset ->
+                        scope.launch {
+                            val animSpec = tween<Float>(durationMillis = 220, easing = FastOutSlowInEasing)
+                            if (scaleAnim.value > 1.05f) {
+                                launch { scaleAnim.animateTo(1f, animSpec) }
+                                launch { offsetXAnim.animateTo(0f, animSpec) }
+                                launch { offsetYAnim.animateTo(0f, animSpec) }
+                            } else {
+                                val targetScale = 2.5f
+                                val cx = containerSize.width / 2f
+                                val cy = containerSize.height / 2f
+                                val rawX = (cx - tapOffset.x) * (targetScale - 1f)
+                                val rawY = (cy - tapOffset.y) * (targetScale - 1f)
+                                val clamped = clampOffset(rawX, rawY, targetScale)
+                                launch { scaleAnim.animateTo(targetScale, animSpec) }
+                                launch { offsetXAnim.animateTo(clamped.x, animSpec) }
+                                launch { offsetYAnim.animateTo(clamped.y, animSpec) }
+                            }
                         }
                     }
                 )
@@ -547,6 +637,10 @@ private fun ZoomablePhotoPage(
             .pointerInput(filePath) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
+                    var verticalDismissActive = false
+                    var totalDx = 0f
+                    var totalDy = 0f
+
                     do {
                         val event = awaitPointerEvent()
                         val pointerCount = event.changes.count { it.pressed }
@@ -554,26 +648,63 @@ private fun ZoomablePhotoPage(
                         val panChange = event.calculatePan()
 
                         if (pointerCount >= 2) {
-                            // Two-finger pinch zoom & pan from any zoom level
-                            val newScale = (scale * zoomChange).coerceIn(1f, 5f)
-                            scale = newScale
-                            offset = if (newScale > 1.05f) offset + panChange else Offset.Zero
+                            verticalDismissActive = false
+                            dismissDragY = 0f
+                            val newScale = (scaleAnim.value * zoomChange).coerceIn(1f, 5f)
+                            val clamped = clampOffset(
+                                offsetXAnim.value + panChange.x,
+                                offsetYAnim.value + panChange.y,
+                                newScale
+                            )
+                            scope.launch {
+                                scaleAnim.snapTo(newScale)
+                                offsetXAnim.snapTo(clamped.x)
+                                offsetYAnim.snapTo(clamped.y)
+                            }
                             event.changes.forEach { it.consume() }
-                        } else if (scale > 1.05f && panChange != Offset.Zero) {
-                            // One-finger pan only when zoomed in
-                            offset += panChange
+                        } else if (scaleAnim.value > 1.05f && panChange != Offset.Zero) {
+                            val clamped = clampOffset(
+                                offsetXAnim.value + panChange.x,
+                                offsetYAnim.value + panChange.y,
+                                scaleAnim.value
+                            )
+                            scope.launch {
+                                offsetXAnim.snapTo(clamped.x)
+                                offsetYAnim.snapTo(clamped.y)
+                            }
                             event.changes.forEach { it.consume() }
+                        } else if (panChange != Offset.Zero) {
+                            totalDx += panChange.x
+                            totalDy += panChange.y
+                            if (!verticalDismissActive && totalDy > 24f && abs(totalDy) > abs(totalDx) * 1.6f) {
+                                verticalDismissActive = true
+                            }
+                            if (verticalDismissActive) {
+                                dismissDragY = (dismissDragY + panChange.y).coerceAtLeast(0f)
+                                event.changes.forEach { it.consume() }
+                            }
                         }
                     } while (event.changes.any { it.pressed })
 
-                    if (scale <= 1.05f) {
-                        scale = 1f
-                        offset = Offset.Zero
+                    if (verticalDismissActive) {
+                        if (dismissDragY >= dismissThresholdPx) {
+                            dismissDragY = 0f
+                            onSwipeDownDismiss()
+                        } else {
+                            dismissDragY = 0f
+                        }
+                    } else if (scaleAnim.value <= 1.05f) {
+                        scope.launch {
+                            scaleAnim.snapTo(1f)
+                            offsetXAnim.snapTo(0f)
+                            offsetYAnim.snapTo(0f)
+                        }
                     }
                 }
             },
         contentAlignment = Alignment.Center
     ) {
+        val dismissScale = (1f - dismissProgress * 0.14f).coerceIn(0.86f, 1f)
         AsyncImage(
             model = File(filePath),
             contentDescription = null,
@@ -581,60 +712,11 @@ private fun ZoomablePhotoPage(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer(
-                    scaleX = scale,
-                    scaleY = scale,
-                    translationX = offset.x,
-                    translationY = offset.y
+                    scaleX = scaleAnim.value * dismissScale,
+                    scaleY = scaleAnim.value * dismissScale,
+                    translationX = offsetXAnim.value,
+                    translationY = offsetYAnim.value + dismissDragY
                 )
-        )
-    }
-}
-
-@OptIn(UnstableApi::class)
-@Composable
-private fun VideoPlayerPage(
-    filePath: String,
-    isActive: Boolean,
-    chromeVisible: Boolean
-) {
-    val context = LocalContext.current
-    val exoPlayer = remember(filePath) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(Uri.fromFile(File(filePath))))
-            prepare()
-        }
-    }
-
-    LaunchedEffect(isActive) {
-        if (!isActive) {
-            exoPlayer.pause()
-        }
-    }
-
-    DisposableEffect(exoPlayer) {
-        onDispose {
-            exoPlayer.release()
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(
-                top = if (chromeVisible) 76.dp else 0.dp,
-                bottom = if (chromeVisible) 148.dp else 0.dp
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    player = exoPlayer
-                    useController = true
-                    controllerShowTimeoutMs = 2500
-                }
-            },
-            modifier = Modifier.fillMaxSize()
         )
     }
 }
