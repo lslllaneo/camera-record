@@ -5,12 +5,15 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import com.record.camera.VelumApplication
 
 /**
- * Distinct tactile cues so Stealth Mode blind capture works reliably without
- * visible Toasts or bright visual flashes.
+ * Distinct tactile cues for the floating window.
+ * Strictly gated by [com.record.camera.data.AppSettingsState.hapticsEnabled] (default OFF).
  */
 internal class FloatingHaptics(context: Context) {
+
+    private val appSettings = (context.applicationContext as? VelumApplication)?.appSettings
 
     private val vibrator: Vibrator? = runCatching {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -20,6 +23,9 @@ internal class FloatingHaptics(context: Context) {
             context.getSystemService(Vibrator::class.java)
         }
     }.getOrNull()
+
+    private val isEnabled: Boolean
+        get() = appSettings?.state?.value?.hapticsEnabled == true
 
     fun arrival() = oneShot(18L, 90)
 
@@ -44,6 +50,7 @@ internal class FloatingHaptics(context: Context) {
     )
 
     private fun oneShot(durationMs: Long, amplitude: Int) {
+        if (!isEnabled) return
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
         runCatching {
@@ -57,6 +64,7 @@ internal class FloatingHaptics(context: Context) {
     }
 
     private fun waveform(timings: LongArray, amplitudes: IntArray) {
+        if (!isEnabled) return
         val v = vibrator ?: return
         if (!v.hasVibrator()) return
         runCatching {

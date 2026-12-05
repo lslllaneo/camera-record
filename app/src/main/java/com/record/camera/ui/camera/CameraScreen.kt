@@ -32,6 +32,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -57,6 +58,9 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Timer10
 import androidx.compose.material.icons.rounded.Timer3
@@ -108,6 +112,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.record.camera.VelumApplication
+import com.record.camera.camera.AutoCaptureService
 import com.record.camera.camera.CameraSessionManager
 import com.record.camera.camera.CaptureMode
 import com.record.camera.camera.FloatingCameraService
@@ -232,8 +238,19 @@ private fun CameraCaptureContent(
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+    val appSettings = remember(context) { (context.applicationContext as VelumApplication).appSettings }
+    val settings by appSettings.state.collectAsStateWithLifecycle()
 
     val state by sessionManager.state.collectAsStateWithLifecycle()
+
+    fun performHaptic(type: HapticFeedbackType) {
+        if (settings.hapticsEnabled) {
+            haptic.performHapticFeedback(type)
+        }
+    }
+
+    var showAutoCaptureSheet by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
 
     // Local transient UI states (not needed across navigation)
     var isBursting by remember { mutableStateOf(false) }
@@ -265,9 +282,9 @@ private fun CameraCaptureContent(
         }
     }
 
-    // Bind CameraX to Activity lifecycle when not recording (re-runs on lens/aspect/handback changes)
+    // Bind CameraX to Activity lifecycle when not recording/auto-capturing (re-runs on lens/aspect/handback changes)
     LaunchedEffect(state.lensFacing, state.aspectRatio, state.handbackTrigger) {
-        if (!state.isRecording && !state.isStartingRecording) {
+        if (!state.isRecording && !state.isStartingRecording && !state.isAutoCapturing) {
             sessionManager.bindForInteractivePreview(lifecycleOwner)
         }
     }
@@ -277,7 +294,8 @@ private fun CameraCaptureContent(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 sessionManager.attachPreviewSurface(previewView.surfaceProvider)
-                if (!sessionManager.state.value.isRecording && !sessionManager.state.value.isStartingRecording) {
+                val cur = sessionManager.state.value
+                if (!cur.isRecording && !cur.isStartingRecording && !cur.isAutoCapturing) {
                     sessionManager.reapplyHardwareSettings()
                 }
             }
@@ -312,7 +330,7 @@ private fun CameraCaptureContent(
     }
 
     fun openFloatingCamera() {
-        if (state.isRecording || state.isStartingRecording || isBursting) {
+        if (state.isRecording || state.isStartingRecording || isBursting || state.isAutoCapturing) {
             sessionManager.postStatusMessage("请先结束当前拍摄")
             return
         }
@@ -367,7 +385,7 @@ private fun CameraCaptureContent(
     }
 
     fun capturePhotoNow() {
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        performHaptic(HapticFeedbackType.LongPress)
         showShutterFlash = true
         scope.launch {
             delay(110)
@@ -377,7 +395,7 @@ private fun CameraCaptureContent(
     }
 
     fun startBurstCapture() {
-        if (isBursting || state.isRecording || state.isStartingRecording || countdownRemaining > 0) return
+        if (isBursting || state.isRecording || state.isStartingRecording || state.isAutoCapturing || countdownRemaining > 0) return
 
         isBursting = true
         burstCount = 0
@@ -396,7 +414,7 @@ private fun CameraCaptureContent(
                     if (ok) {
                         captured++
                         burstCount = captured
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        performHaptic(HapticFeedbackType.TextHandleMove)
                         repository.registerCapturedPhoto(
                             file = targetFile,
                             burstGroupId = burstGroupId
@@ -421,9 +439,13 @@ private fun CameraCaptureContent(
     }
 
     fun onShutterSingleTap() {
+        if (state.isAutoCapturing) {
+            sessionManager.postStatusMessage("请先停止自动盲拍")
+            return
+        }
         if (countdownRemaining > 0 || isBursting || state.isStartingRecording) return
         if (state.captureMode == CaptureMode.VIDEO) {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            performHaptic(HapticFeedbackType.LongPress)
             if (state.isRecording) {
                 sessionManager.stopRecording()
             } else {
@@ -576,6 +598,65 @@ private fun CameraCaptureContent(
                     }
                 }
 
+                state.isAutoCapturing -> {
+                    Surface(
+                        modifier = Modifier.align(Alignment.Center),
+                        shape = RoundedCornerShape(24.dp),
+                        color = CameraOverlayColors.GlassBg,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, CameraOverlayColors.Amber.copy(alpha = 0.65f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Timelapse,
+                                contentDescription = null,
+                                tint = CameraOverlayColors.Amber,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            val countPart = if (state.autoMaxShots > 0) {
+                                "${state.autoCapturedCount}/${state.autoMaxShots}"
+                            } else {
+                                "${state.autoCapturedCount}张"
+                            }
+                            val nextPart = when {
+                                state.isAutoCapturePaused -> "已暂停"
+                                state.autoNextShotInSec > 0 -> "${state.autoNextShotInSec}s"
+                                else -> "拍摄中"
+                            }
+                            Text(
+                                text = "自动盲拍 $countPart · $nextPart",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            IconButton(
+                                onClick = { AutoCaptureService.togglePause(context) },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (state.isAutoCapturePaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                                    contentDescription = if (state.isAutoCapturePaused) "继续" else "暂停",
+                                    tint = CameraOverlayColors.Amber,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { AutoCaptureService.requestStop(context) },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Stop,
+                                    contentDescription = "停止自动盲拍",
+                                    tint = CameraOverlayColors.Crimson,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 else -> {
                     Surface(
                         modifier = Modifier.align(Alignment.Center),
@@ -584,13 +665,18 @@ private fun CameraCaptureContent(
                         border = androidx.compose.foundation.BorderStroke(0.5.dp, Color.White.copy(alpha = 0.14f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            // Flash / Torch
-                            IconButton(onClick = { sessionManager.cycleFlashMode() }) {
-                                val icon = if (state.captureMode == CaptureMode.VIDEO) {
+                            // Flash / Torch (locked off by default unless enabled in Settings)
+                            IconButton(
+                                onClick = { sessionManager.cycleFlashMode() },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                val icon = if (!settings.flashAllowed) {
+                                    Icons.Rounded.FlashOff
+                                } else if (state.captureMode == CaptureMode.VIDEO) {
                                     if (state.torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff
                                 } else {
                                     when (state.flashMode) {
@@ -599,18 +685,27 @@ private fun CameraCaptureContent(
                                         else -> Icons.Rounded.FlashOff
                                     }
                                 }
-                                val active = (state.captureMode == CaptureMode.VIDEO && state.torchEnabled) ||
-                                    (state.captureMode == CaptureMode.PHOTO && state.flashMode != ImageCapture.FLASH_MODE_OFF)
+                                val active = settings.flashAllowed && (
+                                    (state.captureMode == CaptureMode.VIDEO && state.torchEnabled) ||
+                                        (state.captureMode == CaptureMode.PHOTO && state.flashMode != ImageCapture.FLASH_MODE_OFF)
+                                    )
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = "闪光灯",
-                                    tint = if (active) CameraOverlayColors.Amber else Color.White
+                                    tint = when {
+                                        active -> CameraOverlayColors.Amber
+                                        !settings.flashAllowed -> Color.White.copy(alpha = 0.4f)
+                                        else -> Color.White
+                                    }
                                 )
                             }
 
                             // Timer (Photo mode)
                             if (state.captureMode == CaptureMode.PHOTO) {
-                                IconButton(onClick = { sessionManager.cycleTimerOption() }) {
+                                IconButton(
+                                    onClick = { sessionManager.cycleTimerOption() },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
                                     val icon = when (state.timerOption) {
                                         TimerOption.OFF -> Icons.Rounded.Timer
                                         TimerOption.THREE -> Icons.Rounded.Timer3
@@ -624,8 +719,23 @@ private fun CameraCaptureContent(
                                 }
                             }
 
+                            // Background interval auto-capture
+                            IconButton(
+                                onClick = { showAutoCaptureSheet = true },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Timelapse,
+                                    contentDescription = "自动盲拍",
+                                    tint = Color.White
+                                )
+                            }
+
                             // Grid Toggle
-                            IconButton(onClick = { sessionManager.toggleGrid() }) {
+                            IconButton(
+                                onClick = { sessionManager.toggleGrid() },
+                                modifier = Modifier.size(40.dp)
+                            ) {
                                 Icon(
                                     imageVector = if (state.showGrid) Icons.Rounded.GridOn else Icons.Rounded.GridOff,
                                     contentDescription = "网格线",
@@ -634,7 +744,10 @@ private fun CameraCaptureContent(
                             }
 
                             // Aspect Ratio Toggle
-                            TextButton(onClick = { sessionManager.toggleAspectRatio() }) {
+                            TextButton(
+                                onClick = { sessionManager.toggleAspectRatio() },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                            ) {
                                 Text(
                                     text = if (state.aspectRatio == AspectRatio.RATIO_4_3) "4:3" else "16:9",
                                     color = Color.White,
@@ -643,10 +756,25 @@ private fun CameraCaptureContent(
                             }
 
                             // Floating window camera
-                            IconButton(onClick = { openFloatingCamera() }) {
+                            IconButton(
+                                onClick = { openFloatingCamera() },
+                                modifier = Modifier.size(40.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Rounded.PictureInPictureAlt,
                                     contentDescription = "悬浮窗相机",
+                                    tint = Color.White
+                                )
+                            }
+
+                            // Camera Settings (Flash & Haptics toggles)
+                            IconButton(
+                                onClick = { showSettingsSheet = true },
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "相机设置",
                                     tint = Color.White
                                 )
                             }
@@ -796,6 +924,7 @@ private fun CameraCaptureContent(
                     canBurst = state.captureMode == CaptureMode.PHOTO &&
                         !state.isRecording &&
                         !state.isStartingRecording &&
+                        !state.isAutoCapturing &&
                         countdownRemaining == 0,
                     onSingleTap = { currentOnSingleTap() },
                     onBurstStart = { currentOnBurstStart() },
@@ -828,7 +957,7 @@ private fun CameraCaptureContent(
                     )
                     Surface(
                         onClick = {
-                            if (!isBursting && !state.isStartingRecording) {
+                            if (!isBursting && !state.isStartingRecording && !state.isAutoCapturing) {
                                 flipRotation += 180f
                                 sessionManager.toggleLensFacing()
                             }
@@ -856,13 +985,53 @@ private fun CameraCaptureContent(
 
             Text(
                 text = when {
+                    state.isAutoCapturing -> "自动盲拍运行中 · 切出应用或锁屏均可继续"
                     isBursting -> "松手停止连拍"
                     state.isRecording -> "切出应用或锁屏也可继续录制"
                     state.captureMode == CaptureMode.PHOTO -> "轻按拍照 · 长按连拍"
                     else -> "支持后台持续录制"
                 },
-                color = if (isBursting) CameraOverlayColors.Amber else Color.White.copy(alpha = 0.55f),
+                color = if (isBursting || state.isAutoCapturing) CameraOverlayColors.Amber else Color.White.copy(alpha = 0.55f),
                 style = MaterialTheme.typography.labelSmall
+            )
+        }
+
+        if (showAutoCaptureSheet) {
+            AutoCaptureConfigSheet(
+                settings = settings,
+                onDismiss = { showAutoCaptureSheet = false },
+                onStartAndBackground = { intervalSec, shotsPerRound, maxShots, stopOnResume ->
+                    showAutoCaptureSheet = false
+                    appSettings.updateAutoCaptureConfig(
+                        intervalSec = intervalSec,
+                        shotsPerRound = shotsPerRound,
+                        maxShots = maxShots,
+                        stopOnAppResume = stopOnResume
+                    )
+                    if (state.isRecording || state.isStartingRecording || isBursting) {
+                        sessionManager.postStatusMessage("请先结束当前拍摄")
+                        return@AutoCaptureConfigSheet
+                    }
+                    AutoCaptureService.start(context)
+                    (context as? Activity)?.moveTaskToBack(true)
+                }
+            )
+        }
+
+        if (showSettingsSheet) {
+            CameraSettingsSheet(
+                settings = settings,
+                onDismiss = { showSettingsSheet = false },
+                onFlashAllowedChange = { allowed ->
+                    appSettings.setFlashAllowed(allowed)
+                    if (!allowed) sessionManager.forceDisableFlash()
+                },
+                onHapticsEnabledChange = { enabled ->
+                    appSettings.setHapticsEnabled(enabled)
+                },
+                onOpenAutoCaptureConfig = {
+                    showAutoCaptureSheet = true
+                }
             )
         }
     }

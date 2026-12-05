@@ -68,6 +68,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.record.camera.VelumApplication
 import com.record.camera.util.Formatters
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -97,7 +98,14 @@ internal fun ModernVideoPlayer(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val appSettings = remember(context) { (context.applicationContext as? VelumApplication)?.appSettings }
     val scope = rememberCoroutineScope()
+
+    fun performHaptic(type: HapticFeedbackType) {
+        if (appSettings?.state?.value?.hapticsEnabled == true) {
+            haptic.performHapticFeedback(type)
+        }
+    }
 
     var hasStartedOnce by remember(filePath) { mutableStateOf(false) }
     var isPlaying by remember(filePath) { mutableStateOf(false) }
@@ -263,7 +271,7 @@ internal fun ModernVideoPlayer(
                             }
                         },
                         onDoubleTap = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            performHaptic(HapticFeedbackType.TextHandleMove)
                             togglePlayPause(showFeedbackGlyph = true)
                         },
                         onPress = {
@@ -273,7 +281,7 @@ internal fun ModernVideoPlayer(
                                 if (exoPlayer.isPlaying) {
                                     boosted = true
                                     isSpeedBoosted = true
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    performHaptic(HapticFeedbackType.LongPress)
                                 }
                             }
                             try {
@@ -499,7 +507,7 @@ internal fun ModernVideoPlayer(
                                     else Color.White.copy(alpha = 0.12f)
                                 )
                                 .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    performHaptic(HapticFeedbackType.TextHandleMove)
                                     onCycleSpeed()
                                     interactionTick++
                                 }
@@ -523,7 +531,7 @@ internal fun ModernVideoPlayer(
                                     else Color.White.copy(alpha = 0.12f)
                                 )
                                 .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    performHaptic(HapticFeedbackType.TextHandleMove)
                                     onToggleMute()
                                     interactionTick++
                                 },

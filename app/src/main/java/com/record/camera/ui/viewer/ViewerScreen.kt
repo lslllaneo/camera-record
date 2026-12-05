@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.record.camera.VelumApplication
 import com.record.camera.data.MediaItemEntity
 import com.record.camera.data.MediaRepository
 import com.record.camera.data.MediaType
@@ -110,6 +111,9 @@ fun ViewerScreen(
     val loadedItems by repository.observeAll().collectAsStateWithLifecycle(initialValue = null)
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val hapticsEnabled = remember(context) {
+        (context.applicationContext as? VelumApplication)?.appSettings
+    }?.state?.collectAsStateWithLifecycle()?.value?.hapticsEnabled == true
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val colors = MaterialTheme.colorScheme
@@ -221,7 +225,7 @@ fun ViewerScreen(
     }
 
     fun discardCurrentWithUndo(target: MediaItemEntity) {
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         pendingDeleteMap = pendingDeleteMap + (target.id to target)
 
         scope.launch {
@@ -519,7 +523,7 @@ fun ViewerScreen(
                             label = if (currentItem.isFavorite) "已标星" else "标星",
                             tint = if (currentItem.isFavorite) extra.accent else chromeFg,
                             onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 scope.launch { repository.toggleFavorite(currentItem) }
                             }
                         )

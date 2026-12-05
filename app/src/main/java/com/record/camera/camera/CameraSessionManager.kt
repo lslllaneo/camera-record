@@ -25,6 +25,7 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.record.camera.data.AppSettings
 import com.record.camera.data.MediaRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +72,15 @@ data class CameraSessionState(
     val isPaused: Boolean = false,
     val recordingDurationMs: Long = 0L,
 
+    // Live auto-capture state (survives backgrounding via AutoCaptureService)
+    val isAutoCapturing: Boolean = false,
+    val isAutoCapturePaused: Boolean = false,
+    val autoCapturedCount: Int = 0,
+    val autoMaxShots: Int = 0,
+    val autoNextShotInSec: Int = 0,
+    val autoIntervalSec: Int = 5,
+    val autoShotsPerRound: Int = 2,
+
     // Rebind signal when Foreground Service finishes and hands camera back to Activity
     val handbackTrigger: Int = 0,
     val statusMessage: String? = null
@@ -81,7 +91,8 @@ data class CameraSessionState(
 
 class CameraSessionManager(
     private val appContext: Context,
-    private val repository: MediaRepository
+    private val repository: MediaRepository,
+    private val appSettings: AppSettings
 ) {
     private val TAG = "VelumCamera"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -118,6 +129,10 @@ class CameraSessionManager(
      */
     @Volatile
     var isBoundToOverlay: Boolean = false
+        private set
+
+    @Volatile
+    internal var isBoundToAutoCaptureService: Boolean = false
         private set
 
     fun attachPreviewSurface(provider: Preview.SurfaceProvider) {
@@ -170,6 +185,11 @@ class CameraSessionManager(
     }
 
     fun cycleFlashMode() {
+        if (!appSettings.state.value.flashAllowed) {
+            forceDisableFlash()
+            postStatusMessage("闪光灯默认关闭，可在设置中开启")
+            return
+        }
         _state.update { current ->
             if (current.captureMode == CaptureMode.VIDEO) {
                 val nextTorch = !current.torchEnabled
@@ -184,6 +204,17 @@ class CameraSessionManager(
                 activeImageCapture?.flashMode = nextFlash
                 current.copy(flashMode = nextFlash)
             }
+        }
+    }
+
+    fun forceDisableFlash() {
+        applyTorch(false)
+        activeImageCapture?.flashMode = ImageCapture.FLASH_MODE_OFF
+        _state.update {
+            it.copy(
+                flashMode = ImageCapture.FLASH_MODE_OFF,
+                torchEnabled = false
+            )
         }
     }
 
@@ -282,11 +313,12 @@ class CameraSessionManager(
             cam.cameraControl.setExposureCompensationIndex(targetExp)
         }
 
+        val allowFlash = appSettings.state.value.flashAllowed && !isBoundToAutoCaptureService
         if (cam.cameraInfo.hasFlashUnit()) {
-            cam.cameraControl.enableTorch(st.captureMode == CaptureMode.VIDEO && st.torchEnabled)
+            cam.cameraControl.enableTorch(allowFlash && st.captureMode == CaptureMode.VIDEO && st.torchEnabled)
         }
 
-        activeImageCapture?.flashMode = st.flashMode
+        activeImageCapture?.flashMode = if (allowFlash) st.flashMode else ImageCapture.FLASH_MODE_OFF
 
         // Re-check briefly after HAL finishes reopening (prevents Qualcomm/HyperOS 1.0x snap-back)
         scope.launch {
@@ -308,6 +340,10 @@ class CameraSessionManager(
      */
     fun bindForInteractivePreview(lifecycleOwner: LifecycleOwner) {
         if (isBoundToOverlay) return
+        if (isBoundToAutoCaptureService || _state.value.isAutoCapturing) {
+            currentSurfaceProvider?.let { activePreview?.surfaceProvider = it }
+            return
+        }
         if (isBoundToRecordingService || _state.value.isRecording || _state.value.isStartingRecording) {
             // Recording service owns CameraX right now; just make sure preview surface is attached.
             currentSurfaceProvider?.let { activePreview?.surfaceProvider = it }
@@ -318,12 +354,102 @@ class CameraSessionManager(
             owner = lifecycleOwner,
             includeImageCapture = true,
             guard = {
-                !isBoundToOverlay && !isBoundToRecordingService &&
-                    !_state.value.isRecording && !_state.value.isStartingRecording
+                !isBoundToOverlay && !isBoundToRecordingService && !isBoundToAutoCaptureService &&
+                    !_state.value.isRecording && !_state.value.isStartingRecording && !_state.value.isAutoCapturing
             },
             onFailure = {
                 postStatusMessage("相机初始化失败: ${it.localizedMessage ?: "未知错误"}")
             }
+        )
+    }
+
+    /**
+     * Binds Preview + ImageCapture (no VideoCapture encoder overhead, flash strictly OFF)
+     * to [AutoCaptureService] for silent background interval shooting.
+     */
+    internal fun bindForAutoCapture(
+        serviceLifecycleOwner: LifecycleOwner,
+        onReady: (Boolean) -> Unit = {}
+    ) {
+        if (isBoundToRecordingService || isBoundToOverlay || _state.value.isRecording || _state.value.isStartingRecording) {
+            onReady(false)
+            return
+        }
+
+        currentSurfaceProvider = null
+        isBoundToAutoCaptureService = true
+        bindCamera(
+            owner = serviceLifecycleOwner,
+            includeImageCapture = true,
+            includeVideoCapture = false,
+            attachPreview = false,
+            forceFlashOff = true,
+            guard = { isBoundToAutoCaptureService && !isBoundToRecordingService && !isBoundToOverlay },
+            onReady = { ready ->
+                if (!ready) isBoundToAutoCaptureService = false
+                onReady(ready)
+            },
+            onFailure = {
+                isBoundToAutoCaptureService = false
+                onReady(false)
+            }
+        )
+    }
+
+    internal fun updateAutoCaptureState(
+        isCapturing: Boolean,
+        isPaused: Boolean,
+        capturedCount: Int,
+        maxShots: Int,
+        nextShotInSec: Int,
+        intervalSec: Int,
+        shotsPerRound: Int
+    ) {
+        _state.update {
+            it.copy(
+                isAutoCapturing = isCapturing,
+                isAutoCapturePaused = isPaused,
+                autoCapturedCount = capturedCount,
+                autoMaxShots = maxShots,
+                autoNextShotInSec = nextShotInSec,
+                autoIntervalSec = intervalSec,
+                autoShotsPerRound = shotsPerRound
+            )
+        }
+    }
+
+    internal fun unbindAutoCapture(triggerHandback: Boolean = true) {
+        val wasBound = isBoundToAutoCaptureService
+        isBoundToAutoCaptureService = false
+        _state.update {
+            it.copy(
+                isAutoCapturing = false,
+                isAutoCapturePaused = false,
+                autoNextShotInSec = 0
+            )
+        }
+        if (!wasBound && activeCamera == null) {
+            if (triggerHandback) {
+                _state.update { it.copy(handbackTrigger = it.handbackTrigger + 1) }
+            }
+            return
+        }
+        activePreview?.surfaceProvider = null
+        activeCamera = null
+        activePreview = null
+        activeImageCapture = null
+        activeVideoCapture = null
+        val cameraProviderFuture = ProcessCameraProvider.getInstance(appContext)
+        cameraProviderFuture.addListener(
+            {
+                if (activeCamera == null && !isBoundToOverlay && !isBoundToRecordingService && !isBoundToAutoCaptureService) {
+                    runCatching { cameraProviderFuture.get().unbindAll() }
+                }
+                if (triggerHandback) {
+                    _state.update { it.copy(handbackTrigger = it.handbackTrigger + 1) }
+                }
+            },
+            ContextCompat.getMainExecutor(appContext)
         )
     }
 
@@ -340,7 +466,9 @@ class CameraSessionManager(
         hasVisiblePreview: Boolean = true,
         onReady: (Boolean) -> Unit = {}
     ) {
-        if (isBoundToRecordingService || (_state.value.isRecording && !isBoundToOverlay)) {
+        if (isBoundToRecordingService || isBoundToAutoCaptureService ||
+            (_state.value.isRecording && !isBoundToOverlay)
+        ) {
             onReady(false)
             return
         }
@@ -354,7 +482,7 @@ class CameraSessionManager(
             owner = lifecycleOwner,
             includeImageCapture = true,
             attachPreview = hasVisiblePreview,
-            guard = { isBoundToOverlay && !isBoundToRecordingService },
+            guard = { isBoundToOverlay && !isBoundToRecordingService && !isBoundToAutoCaptureService },
             onReady = { ready ->
                 if (!ready && !_state.value.isRecording && !_state.value.isStartingRecording) {
                     isBoundToOverlay = false
@@ -387,7 +515,7 @@ class CameraSessionManager(
         val cameraProviderFuture = ProcessCameraProvider.getInstance(appContext)
         cameraProviderFuture.addListener(
             {
-                if (activeCamera == null && !isBoundToOverlay && !isBoundToRecordingService) {
+                if (activeCamera == null && !isBoundToOverlay && !isBoundToRecordingService && !isBoundToAutoCaptureService) {
                     runCatching { cameraProviderFuture.get().unbindAll() }
                 }
                 if (triggerHandback) {
@@ -423,7 +551,9 @@ class CameraSessionManager(
     private fun bindCamera(
         owner: LifecycleOwner,
         includeImageCapture: Boolean,
+        includeVideoCapture: Boolean = true,
         attachPreview: Boolean = true,
+        forceFlashOff: Boolean = false,
         guard: () -> Boolean = { true },
         onReady: (Boolean) -> Unit = {},
         onFailure: (Throwable) -> Unit = {}
@@ -439,6 +569,7 @@ class CameraSessionManager(
             runCatching {
                 val cameraProvider = cameraProviderFuture.get()
                 val st = _state.value
+                val allowFlash = !forceFlashOff && appSettings.state.value.flashAllowed
                 val selector = CameraSelector.Builder()
                     .requireLensFacing(st.lensFacing)
                     .build()
@@ -461,23 +592,28 @@ class CameraSessionManager(
                     ImageCapture.Builder()
                         .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                         .setResolutionSelector(resolutionSelector)
-                        .setFlashMode(st.flashMode)
+                        .setFlashMode(if (allowFlash) st.flashMode else ImageCapture.FLASH_MODE_OFF)
                         .build()
                 } else {
                     null
                 }
 
-                val recorder = Recorder.Builder()
-                    .setQualitySelector(
-                        QualitySelector.fromOrderedList(
-                            listOf(Quality.FHD, Quality.HD, Quality.SD),
-                            FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                val vidCapture = if (includeVideoCapture) {
+                    val recorder = Recorder.Builder()
+                        .setQualitySelector(
+                            QualitySelector.fromOrderedList(
+                                listOf(Quality.FHD, Quality.HD, Quality.SD),
+                                FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
+                            )
                         )
-                    )
-                    .build()
-                val vidCapture = VideoCapture.withOutput(recorder)
+                        .build()
+                    VideoCapture.withOutput(recorder)
+                } else {
+                    null
+                }
 
-                val useCases = mutableListOf<androidx.camera.core.UseCase>(preview, vidCapture)
+                val useCases = mutableListOf<androidx.camera.core.UseCase>(preview)
+                vidCapture?.let { useCases.add(it) }
                 imgCapture?.let { useCases.add(it) }
 
                 cameraProvider.unbindAll()
@@ -504,6 +640,10 @@ class CameraSessionManager(
     fun startBackgroundSafeRecording(hasAudioPermission: Boolean) {
         if (isBoundToOverlay) {
             postStatusMessage("请先关闭悬浮窗相机")
+            return
+        }
+        if (isBoundToAutoCaptureService || _state.value.isAutoCapturing) {
+            postStatusMessage("请先停止自动盲拍")
             return
         }
         if (_state.value.isRecording || _state.value.isStartingRecording) return
