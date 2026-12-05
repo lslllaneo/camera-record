@@ -226,6 +226,22 @@ class CameraSessionManager(
         activeCamera?.cameraControl?.setZoomRatio(clamped)
     }
 
+    fun cycleQuickZoom(): Float {
+        val st = _state.value
+        val stops = buildList {
+            if (st.minZoomRatio <= 0.75f) add(st.minZoomRatio)
+            add(1f.coerceIn(st.minZoomRatio, st.maxZoomRatio))
+            if (st.maxZoomRatio >= 1.9f) add(2f.coerceAtMost(st.maxZoomRatio))
+            if (st.maxZoomRatio >= 2.9f) add(3f.coerceAtMost(st.maxZoomRatio))
+        }.distinctBy { (it * 10f).toInt() }
+
+        if (stops.size <= 1) return st.currentZoomRatio
+        val current = st.currentZoomRatio
+        val next = stops.firstOrNull { it > current + 0.15f } ?: stops.first()
+        setUserZoomRatio(next)
+        return next
+    }
+
     fun setUserExposureIndex(index: Int) {
         val range = _state.value.exposureRange
         if (range.first >= range.last) return
@@ -314,25 +330,55 @@ class CameraSessionManager(
     /**
      * Binds Preview + ImageCapture + VideoCapture to the floating overlay service.
      * The overlay becomes the sole camera host until [unbindOverlay] is called.
+     *
+     * When [hasVisiblePreview] is false (docked stealth mode), Preview's surfaceProvider
+     * is intentionally left null so CameraX opens CaptureSession immediately for
+     * ImageCapture/VideoCapture instead of stalling on a GONE PreviewView's SurfaceTexture.
      */
-    fun bindForOverlay(lifecycleOwner: LifecycleOwner, onReady: (Boolean) -> Unit = {}) {
+    fun bindForOverlay(
+        lifecycleOwner: LifecycleOwner,
+        hasVisiblePreview: Boolean = true,
+        onReady: (Boolean) -> Unit = {}
+    ) {
         if (isBoundToRecordingService || (_state.value.isRecording && !isBoundToOverlay)) {
             onReady(false)
             return
         }
 
+        if (!hasVisiblePreview) {
+            currentSurfaceProvider = null
+        }
+
+        isBoundToOverlay = true
         bindCamera(
             owner = lifecycleOwner,
             includeImageCapture = true,
-            guard = { !isBoundToRecordingService },
-            onReady = onReady,
-            onFailure = { onReady(false) }
+            attachPreview = hasVisiblePreview,
+            guard = { isBoundToOverlay && !isBoundToRecordingService },
+            onReady = { ready ->
+                if (!ready && !_state.value.isRecording && !_state.value.isStartingRecording) {
+                    isBoundToOverlay = false
+                }
+                onReady(ready)
+            },
+            onFailure = {
+                if (!_state.value.isRecording && !_state.value.isStartingRecording) {
+                    isBoundToOverlay = false
+                }
+                onReady(false)
+            }
         )
     }
 
-    fun unbindOverlay() {
-        if (!isBoundToOverlay) return
+    fun unbindOverlay(triggerHandback: Boolean = true) {
+        val wasBound = isBoundToOverlay
         isBoundToOverlay = false
+        if (!wasBound && activeCamera == null) {
+            if (triggerHandback) {
+                _state.update { it.copy(handbackTrigger = it.handbackTrigger + 1) }
+            }
+            return
+        }
         activePreview?.surfaceProvider = null
         activeCamera = null
         activePreview = null
@@ -340,10 +386,16 @@ class CameraSessionManager(
         activeVideoCapture = null
         val cameraProviderFuture = ProcessCameraProvider.getInstance(appContext)
         cameraProviderFuture.addListener(
-            { runCatching { cameraProviderFuture.get().unbindAll() } },
+            {
+                if (activeCamera == null && !isBoundToOverlay && !isBoundToRecordingService) {
+                    runCatching { cameraProviderFuture.get().unbindAll() }
+                }
+                if (triggerHandback) {
+                    _state.update { it.copy(handbackTrigger = it.handbackTrigger + 1) }
+                }
+            },
             ContextCompat.getMainExecutor(appContext)
         )
-        _state.update { it.copy(handbackTrigger = it.handbackTrigger + 1) }
     }
 
     /**
@@ -351,17 +403,17 @@ class CameraSessionManager(
      * can take the camera back.
      */
     fun unbindOverlayGracefully() {
-        if (!isBoundToOverlay) return
         val st = _state.value
-        if (st.isRecording || st.isStartingRecording) {
+        if (isBoundToOverlay && (st.isRecording || st.isStartingRecording)) {
+            stopRecording()
             scope.launch {
                 withTimeoutOrNull(2500L) {
                     state.first { !it.isRecording && !it.isStartingRecording }
                 }
-                unbindOverlay()
+                unbindOverlay(triggerHandback = true)
             }
         } else {
-            unbindOverlay()
+            unbindOverlay(triggerHandback = true)
         }
     }
 
@@ -371,6 +423,7 @@ class CameraSessionManager(
     private fun bindCamera(
         owner: LifecycleOwner,
         includeImageCapture: Boolean,
+        attachPreview: Boolean = true,
         guard: () -> Boolean = { true },
         onReady: (Boolean) -> Unit = {},
         onFailure: (Throwable) -> Unit = {}
@@ -379,7 +432,10 @@ class CameraSessionManager(
         val mainExecutor = ContextCompat.getMainExecutor(appContext)
 
         cameraProviderFuture.addListener({
-            if (!guard()) return@addListener
+            if (!guard()) {
+                onReady(false)
+                return@addListener
+            }
             runCatching {
                 val cameraProvider = cameraProviderFuture.get()
                 val st = _state.value
@@ -399,7 +455,7 @@ class CameraSessionManager(
                 val preview = Preview.Builder()
                     .setResolutionSelector(resolutionSelector)
                     .build()
-                    .also { it.surfaceProvider = currentSurfaceProvider }
+                    .also { it.surfaceProvider = if (attachPreview) currentSurfaceProvider else null }
 
                 val imgCapture = if (includeImageCapture) {
                     ImageCapture.Builder()
@@ -574,13 +630,14 @@ class CameraSessionManager(
                     val finalDurationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
                     activeRecording = null
                     isBoundToRecordingService = false
+                    val shouldHandback = !isBoundToOverlay
                     _state.update {
                         it.copy(
                             isRecording = false,
                             isStartingRecording = false,
                             isPaused = false,
                             recordingDurationMs = 0L,
-                            handbackTrigger = it.handbackTrigger + 1
+                            handbackTrigger = if (shouldHandback) it.handbackTrigger + 1 else it.handbackTrigger
                         )
                     }
 
@@ -664,8 +721,10 @@ class CameraSessionManager(
 
                 override fun onError(exception: ImageCaptureException) {
                     targetFile.delete()
-                    postStatusMessage("拍照失败: ${exception.localizedMessage ?: "请重试"}")
-                    onComplete(false)
+                    scope.launch {
+                        postStatusMessage("拍照失败: ${exception.localizedMessage ?: "请重试"}")
+                        onComplete(false)
+                    }
                 }
             }
         )
