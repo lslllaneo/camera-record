@@ -55,7 +55,9 @@ class MainActivity : ComponentActivity() {
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route ?: "camera"
 
-                val useDarkSystemBars = (currentRoute == "camera") || isDark
+                val useDarkSystemBars = (currentRoute == "camera") ||
+                    currentRoute.startsWith("viewer") ||
+                    isDark
                 LaunchedEffect(useDarkSystemBars) {
                     val barStyle = if (useDarkSystemBars) {
                         SystemBarStyle.dark(Color.TRANSPARENT)
