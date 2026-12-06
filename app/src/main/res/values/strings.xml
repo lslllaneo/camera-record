@@ -1,8 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Velum</string>
-    <string name="shortcut_auto_capture_short">自动盲拍</string>
-    <string name="shortcut_auto_capture_long">开启或停止自动盲拍</string>
+    <string name="shortcut_auto_capture_short">盲拍</string>
+    <string name="shortcut_auto_capture_long">盲拍</string>
+    <string name="shortcut_recording_short">后台录像</string>
+    <string name="shortcut_recording_long">后台录像</string>
     <string name="shortcut_floating_camera_short">悬浮窗</string>
-    <string name="shortcut_floating_camera_long">打开或关闭悬浮窗</string>
+    <string name="shortcut_floating_camera_long">悬浮窗</string>
+    <string name="tile_velum">Velum</string>
 </resources>

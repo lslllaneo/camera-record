@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -22,6 +23,8 @@ class CameraRecordingService : LifecycleService() {
     private val notificationManager: NotificationManager by lazy {
         getSystemService(NotificationManager::class.java)
     }
+
+    private var lastPausedForTile: Boolean? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -49,6 +52,9 @@ class CameraRecordingService : LifecycleService() {
                     buildNotification(durationMs = 0L, isPaused = false),
                     serviceType
                 )
+                isRunning = true
+                lastPausedForTile = false
+                QuickSettingsTiles.requestSync(this)
 
                 sessionManager.bindAndStartRecordingInService(
                     serviceLifecycleOwner = this,
@@ -58,10 +64,13 @@ class CameraRecordingService : LifecycleService() {
                             NOTIFICATION_ID,
                             buildNotification(durationMs, isPaused)
                         )
+                        if (lastPausedForTile != isPaused) {
+                            lastPausedForTile = isPaused
+                            QuickSettingsTiles.requestSync(this)
+                        }
                     },
                     onRecordingFinished = {
-                        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                        stopSelf()
+                        finishService()
                     }
                 )
             }
@@ -71,15 +80,29 @@ class CameraRecordingService : LifecycleService() {
             }
 
             ACTION_STOP -> {
-                sessionManager.stopRecording()
+                val awaitingFinalize = sessionManager.stopRecording()
+                if (!awaitingFinalize) {
+                    finishService()
+                }
             }
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        isRunning = false
+        lastPausedForTile = null
         sessionManager.stopRecording()
+        QuickSettingsTiles.requestSync(this)
         super.onDestroy()
+    }
+
+    private fun finishService() {
+        isRunning = false
+        lastPausedForTile = null
+        QuickSettingsTiles.requestSync(this)
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun ensureChannel() {
@@ -147,5 +170,19 @@ class CameraRecordingService : LifecycleService() {
 
         private const val CHANNEL_ID = "velum_recording_channel"
         private const val NOTIFICATION_ID = 1001
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        fun requestStop(context: Context) {
+            if (!isRunning) return
+            val intent = Intent(context, CameraRecordingService::class.java)
+                .setAction(ACTION_STOP)
+            runCatching { context.startService(intent) }
+                .onFailure {
+                    runCatching { context.stopService(Intent(context, CameraRecordingService::class.java)) }
+                }
+        }
     }
 }

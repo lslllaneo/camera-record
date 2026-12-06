@@ -117,6 +117,7 @@ import com.record.camera.camera.AutoCaptureService
 import com.record.camera.camera.CameraSessionManager
 import com.record.camera.camera.CaptureMode
 import com.record.camera.camera.FloatingCameraService
+import com.record.camera.camera.QuickSettingsTiles
 import com.record.camera.camera.TimerOption
 import com.record.camera.data.MediaItemEntity
 import com.record.camera.data.MediaRepository
@@ -1031,6 +1032,14 @@ private fun CameraCaptureContent(
                 },
                 onOpenAutoCaptureConfig = {
                     showAutoCaptureSheet = true
+                },
+                onRequestAddQuickTile = {
+                    val prompted = QuickSettingsTiles.requestAddTile(context) { msg ->
+                        sessionManager.postStatusMessage(msg)
+                    }
+                    if (!prompted) {
+                        sessionManager.postStatusMessage("请下拉状态栏编辑添加 Velum 磁贴")
+                    }
                 }
             )
         }

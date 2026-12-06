@@ -195,6 +195,7 @@ class AutoCaptureService : LifecycleService() {
         if (stopped) return
         isPaused = !isPaused
         publishProgress()
+        QuickSettingsTiles.requestSync(this)
     }
 
     private fun publishProgress() {
@@ -224,6 +225,7 @@ class AutoCaptureService : LifecycleService() {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         }
         isRunning = false
+        QuickSettingsTiles.requestSync(this)
         if (!fromDestroy) {
             stopSelf()
         }
@@ -260,6 +262,7 @@ class AutoCaptureService : LifecycleService() {
         )
         startedForeground = true
         isRunning = true
+        QuickSettingsTiles.requestSync(this)
     }
 
     private fun updateNotification() {

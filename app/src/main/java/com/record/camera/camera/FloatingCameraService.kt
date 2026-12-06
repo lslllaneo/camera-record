@@ -1806,6 +1806,7 @@ class FloatingCameraService : LifecycleService() {
         )
         startedForeground = true
         isRunning = true
+        QuickSettingsTiles.requestSync(this)
     }
 
     private fun updateNotification() {
@@ -1960,6 +1961,7 @@ class FloatingCameraService : LifecycleService() {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         }
         isRunning = false
+        QuickSettingsTiles.requestSync(this)
         stopSelf()
     }
 
