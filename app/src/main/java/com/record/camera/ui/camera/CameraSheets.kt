@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Remove
@@ -285,7 +286,8 @@ internal fun CameraSettingsSheet(
     onDismiss: () -> Unit,
     onFlashAllowedChange: (Boolean) -> Unit,
     onHapticsEnabledChange: (Boolean) -> Unit,
-    onOpenAutoCaptureConfig: () -> Unit
+    onOpenAutoCaptureConfig: () -> Unit,
+    onRequestAddQuickTile: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colors = MaterialTheme.colorScheme
@@ -430,6 +432,46 @@ internal fun CameraSettingsSheet(
                             )
                             Text(
                                 text = "每 ${settings.autoIntervalSec} 秒拍 ${settings.autoShotsPerRound} 张 · $capLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = colors.onSurfaceVariant
+                        )
+                    }
+
+                    HorizontalDivider(color = extra.borderSubtle, thickness = 0.5.dp)
+
+                    // Quick Settings Tile setup
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onDismiss()
+                                onRequestAddQuickTile()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DashboardCustomize,
+                            contentDescription = null,
+                            tint = extra.accent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "下拉快捷磁贴",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurface,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "添加 Velum 磁贴到控制中心，支持锁屏快捷操作",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.onSurfaceVariant
                             )

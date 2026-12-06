@@ -674,7 +674,8 @@ class CameraSessionManager(
         bindCamera(
             owner = serviceLifecycleOwner,
             includeImageCapture = false,
-            guard = { !isBoundToOverlay },
+            attachPreview = currentSurfaceProvider != null,
+            guard = { isBoundToRecordingService && !isBoundToOverlay && !isBoundToAutoCaptureService },
             onReady = {
                 val vidCapture = activeVideoCapture
                 if (vidCapture == null) {
@@ -829,10 +830,11 @@ class CameraSessionManager(
         if (_state.value.isPaused) rec.resume() else rec.pause()
     }
 
-    fun stopRecording() {
+    fun stopRecording(): Boolean {
         val rec = activeRecording
         if (rec != null) {
             rec.stop()
+            return true
         } else if (isBoundToRecordingService) {
             isBoundToRecordingService = false
             _state.update {
@@ -844,6 +846,7 @@ class CameraSessionManager(
                 )
             }
         }
+        return false
     }
 
     fun captureSinglePhoto(onComplete: (Boolean) -> Unit = {}) {

@@ -13,6 +13,18 @@
     </shortcut>
 
     <shortcut
+        android:shortcutId="toggle_background_recording"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_recording"
+        android:shortcutShortLabel="@string/shortcut_recording_short"
+        android:shortcutLongLabel="@string/shortcut_recording_long">
+        <intent
+            android:action="com.record.camera.action.TOGGLE_BACKGROUND_RECORDING"
+            android:targetPackage="com.llaneo.camera"
+            android:targetClass="com.record.camera.ShortcutDispatchActivity" />
+    </shortcut>
+
+    <shortcut
         android:shortcutId="toggle_floating_camera"
         android:enabled="true"
         android:icon="@drawable/ic_shortcut_floating_camera"
