@@ -35,17 +35,41 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.record.camera.VelumApplication
 import com.record.camera.ui.theme.CameraOverlayColors
 import com.record.camera.ui.theme.VelumRadius
 import com.record.camera.ui.theme.VelumThemeTokens
+
+/**
+ * Returns a haptic trigger strictly gated by [com.record.camera.data.AppSettingsState.hapticsEnabled].
+ */
+@Composable
+fun rememberVelumHaptic(): (HapticFeedbackType) -> Unit {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val appSettings = remember(context) {
+        (context.applicationContext as? VelumApplication)?.appSettings
+    }
+    return remember(haptic, appSettings) {
+        { type ->
+            if (appSettings?.state?.value?.hapticsEnabled == true) {
+                haptic.performHapticFeedback(type)
+            }
+        }
+    }
+}
 
 @Composable
 fun velumSwitchColors(): SwitchColors {

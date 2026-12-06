@@ -67,7 +67,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -80,7 +79,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
-import com.record.camera.VelumApplication
+import com.record.camera.ui.components.rememberVelumHaptic
 import com.record.camera.ui.theme.CameraOverlayColors
 import com.record.camera.ui.theme.VelumMotion
 import com.record.camera.ui.theme.VelumRadius
@@ -139,16 +138,9 @@ internal fun ModernVideoPlayer(
     onSwipeDownDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
-    val appSettings = remember(context) { (context.applicationContext as? VelumApplication)?.appSettings }
+    val performHaptic = rememberVelumHaptic()
     val scope = rememberCoroutineScope()
     val dismissThresholdPx = with(LocalDensity.current) { 110.dp.toPx() }
-
-    fun performHaptic(type: HapticFeedbackType) {
-        if (appSettings?.state?.value?.hapticsEnabled == true) {
-            haptic.performHapticFeedback(type)
-        }
-    }
 
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var hasStartedOnce by remember(filePath) { mutableStateOf(false) }
@@ -208,23 +200,10 @@ internal fun ModernVideoPlayer(
         }
     }
 
-    // Bind live state & actions into the shared controlsBridge when this page is active
-    LaunchedEffect(
-        isActive,
-        filePath,
-        isPlaying,
-        durationMs,
-        positionMs,
-        isScrubbing,
-        scrubFraction
-    ) {
+    // Bind action callbacks once per active video page
+    LaunchedEffect(isActive, filePath) {
         if (isActive) {
             controlsBridge.activeFilePath = filePath
-            controlsBridge.isPlaying = isPlaying
-            controlsBridge.durationMs = durationMs
-            controlsBridge.positionMs = positionMs
-            controlsBridge.isScrubbing = isScrubbing
-            controlsBridge.scrubFraction = scrubFraction
             controlsBridge.onTogglePlayPause = { togglePlayPause() }
             controlsBridge.onSeekBy = { delta -> seekByDelta(delta) }
             controlsBridge.onScrubStart = { fraction ->
@@ -250,6 +229,17 @@ internal fun ModernVideoPlayer(
                 positionMs = targetMs
                 interactionTick++
             }
+        }
+    }
+
+    // Sync lightweight playback state into the shared controlsBridge
+    LaunchedEffect(isActive, isPlaying, durationMs, positionMs, isScrubbing, scrubFraction) {
+        if (isActive) {
+            controlsBridge.isPlaying = isPlaying
+            controlsBridge.durationMs = durationMs
+            controlsBridge.positionMs = positionMs
+            controlsBridge.isScrubbing = isScrubbing
+            controlsBridge.scrubFraction = scrubFraction
         }
     }
 
@@ -610,15 +600,7 @@ internal fun ModernVideoControlBar(
     onCycleSpeed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
-    val appSettings = remember(context) { (context.applicationContext as? VelumApplication)?.appSettings }
-
-    fun performHaptic(type: HapticFeedbackType) {
-        if (appSettings?.state?.value?.hapticsEnabled == true) {
-            haptic.performHapticFeedback(type)
-        }
-    }
+    val performHaptic = rememberVelumHaptic()
 
     Column(
         modifier = modifier

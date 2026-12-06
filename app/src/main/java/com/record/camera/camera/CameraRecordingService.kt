@@ -1,17 +1,12 @@
 package com.record.camera.camera
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ServiceInfo
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.lifecycle.LifecycleService
-import com.record.camera.MainActivity
 import com.record.camera.VelumApplication
 import com.record.camera.util.Formatters
 
@@ -36,21 +31,11 @@ class CameraRecordingService : LifecycleService() {
         when (intent?.action) {
             ACTION_START -> {
                 val hasAudio = intent.getBooleanExtra(EXTRA_HAS_AUDIO, false)
-                val serviceType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    if (hasAudio) {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-                    } else {
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-                    }
-                } else {
-                    0
-                }
-
                 ServiceCompat.startForeground(
                     this,
                     NOTIFICATION_ID,
                     buildNotification(durationMs = 0L, isPaused = false),
-                    serviceType
+                    ServiceNotifications.cameraForegroundServiceType(includeMic = hasAudio)
                 )
                 isRunning = true
                 lastPausedForTile = false
@@ -106,43 +91,21 @@ class CameraRecordingService : LifecycleService() {
     }
 
     private fun ensureChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "后台录像状态",
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
+        ServiceNotifications.ensureSilentChannel(
+            notificationManager = notificationManager,
+            channelId = CHANNEL_ID,
+            name = "后台录像状态",
             description = "录像进行中保持后台录制不被系统中断"
-            setShowBadge(false)
-        }
-        notificationManager.createNotificationChannel(channel)
+        )
     }
 
     private fun buildNotification(durationMs: Long, isPaused: Boolean): Notification {
-        val openAppIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val openAppIntent = ServiceNotifications.openMainAppPendingIntent(this, 0)
+        val pauseIntent = ServiceNotifications.serviceActionPendingIntent(
+            this, CameraRecordingService::class.java, 1, ACTION_TOGGLE_PAUSE
         )
-
-        val pauseIntent = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, CameraRecordingService::class.java).apply {
-                action = ACTION_TOGGLE_PAUSE
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val stopIntent = PendingIntent.getService(
-            this,
-            2,
-            Intent(this, CameraRecordingService::class.java).apply {
-                action = ACTION_STOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val stopIntent = ServiceNotifications.serviceActionPendingIntent(
+            this, CameraRecordingService::class.java, 2, ACTION_STOP
         )
 
         val timeText = Formatters.formatDuration(durationMs)
@@ -176,13 +139,12 @@ class CameraRecordingService : LifecycleService() {
             private set
 
         fun requestStop(context: Context) {
-            if (!isRunning) return
-            val intent = Intent(context, CameraRecordingService::class.java)
-                .setAction(ACTION_STOP)
-            runCatching { context.startService(intent) }
-                .onFailure {
-                    runCatching { context.stopService(Intent(context, CameraRecordingService::class.java)) }
-                }
+            ServiceNotifications.requestStopService(
+                context = context,
+                serviceClass = CameraRecordingService::class.java,
+                stopAction = ACTION_STOP,
+                isRunning = isRunning
+            )
         }
     }
 }

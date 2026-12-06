@@ -30,7 +30,6 @@ data class VelumExtraColors(
     val crimsonSoft: Color,
     val cardElevated: Color,
     val borderSubtle: Color,
-    val cameraGlassBg: Color,
     val isDark: Boolean
 )
 
@@ -77,33 +76,19 @@ object CameraOverlayColors {
 }
 
 /**
- * Shared ARGB int colors for Android View surfaces (FloatingCameraService & TileMenuActivity)
+ * Shared ARGB int colors for Android View surfaces (FloatingCameraService)
  * so every surface in Velum speaks one visual language.
  */
 object VelumViewColors {
     const val AMBER = 0xFFF59E0B.toInt()
-    const val AMBER_LIGHT = 0xFFD97706.toInt()
     const val CRIMSON = 0xFFEF4444.toInt()
-    const val CRIMSON_LIGHT = 0xFFDC2626.toInt()
-    const val EMERALD = 0xFF10B981.toInt()
     const val OBSIDIAN = 0xFF09090B.toInt()
     const val WHITE = 0xFFFFFFFF.toInt()
 
-    // Dark surfaces
     const val DARK_CARD_BG = 0xF5131317.toInt()
-    const val DARK_TILE_BG = 0xFF1D1D24.toInt()
     const val DARK_STROKE = 0x24FFFFFF
     const val DARK_TEXT = 0xFFF4F4F6.toInt()
     const val DARK_TEXT_DIM = 0xA6FFFFFF.toInt()
-    const val DARK_SCRIM = 0x66000000
-
-    // Light surfaces (for TileMenuActivity when Light theme is active)
-    const val LIGHT_CARD_BG = 0xFAFFFFFF.toInt()
-    const val LIGHT_TILE_BG = 0xFFF2F2F7.toInt()
-    const val LIGHT_STROKE = 0x1F18181B
-    const val LIGHT_TEXT = 0xFF18181B.toInt()
-    const val LIGHT_TEXT_DIM = 0xFF6B6B76.toInt()
-    const val LIGHT_SCRIM = 0x45000000
 }
 
 private val VelumDarkColorScheme = darkColorScheme(
@@ -147,7 +132,6 @@ private val DarkExtraColors = VelumExtraColors(
     crimsonSoft = Color(0x26EF4444),
     cardElevated = Color(0xFF1C1C23),
     borderSubtle = Color(0xFF2A2A34),
-    cameraGlassBg = CameraOverlayColors.GlassBg,
     isDark = true
 )
 
@@ -160,7 +144,6 @@ private val LightExtraColors = VelumExtraColors(
     crimsonSoft = Color(0x1FDC2626),
     cardElevated = Color(0xFFF2F2F7),
     borderSubtle = Color(0xFFE2E2EA),
-    cameraGlassBg = CameraOverlayColors.GlassBg,
     isDark = false
 )
 
