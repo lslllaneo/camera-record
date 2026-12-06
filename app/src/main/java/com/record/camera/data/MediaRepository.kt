@@ -82,9 +82,8 @@ class MediaRepository(
     }
 
     suspend fun setFavorites(ids: List<Long>, isFavorite: Boolean) = withContext(Dispatchers.IO) {
-        ids.forEach { id ->
-            dao.updateFavorite(id, isFavorite)
-        }
+        if (ids.isEmpty()) return@withContext
+        dao.updateFavorites(ids, isFavorite)
     }
 
     suspend fun exportItems(

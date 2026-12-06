@@ -40,6 +40,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -47,6 +48,14 @@ import kotlin.math.abs
 
 enum class CaptureMode { PHOTO, VIDEO }
 enum class TimerOption(val seconds: Int) { OFF(0), THREE(3), TEN(10) }
+
+internal enum class CameraOwner {
+    NONE,
+    PREVIEW,
+    RECORDING_SERVICE,
+    OVERLAY,
+    AUTO_CAPTURE
+}
 
 data class CameraSessionState(
     // Persisted user settings across backgrounding & screen navigation
@@ -120,20 +129,20 @@ class CameraSessionManager(
     private var currentSurfaceProvider: Preview.SurfaceProvider? = null
 
     @Volatile
-    internal var isBoundToRecordingService: Boolean = false
-        private set
+    private var owner: CameraOwner = CameraOwner.NONE
+
+    internal val isBoundToRecordingService: Boolean
+        get() = owner == CameraOwner.RECORDING_SERVICE
 
     /**
      * True while the floating overlay window owns CameraX. The Activity must not
      * rebind while this is set, otherwise it would steal the camera from the overlay.
      */
-    @Volatile
-    var isBoundToOverlay: Boolean = false
-        private set
+    val isBoundToOverlay: Boolean
+        get() = owner == CameraOwner.OVERLAY
 
-    @Volatile
-    internal var isBoundToAutoCaptureService: Boolean = false
-        private set
+    internal val isBoundToAutoCaptureService: Boolean
+        get() = owner == CameraOwner.AUTO_CAPTURE
 
     fun attachPreviewSurface(provider: Preview.SurfaceProvider) {
         currentSurfaceProvider = provider
@@ -357,6 +366,11 @@ class CameraSessionManager(
                 !isBoundToOverlay && !isBoundToRecordingService && !isBoundToAutoCaptureService &&
                     !_state.value.isRecording && !_state.value.isStartingRecording && !_state.value.isAutoCapturing
             },
+            onReady = { ready ->
+                if (ready && owner == CameraOwner.NONE) {
+                    owner = CameraOwner.PREVIEW
+                }
+            },
             onFailure = {
                 postStatusMessage("相机初始化失败: ${it.localizedMessage ?: "未知错误"}")
             }
@@ -377,20 +391,20 @@ class CameraSessionManager(
         }
 
         currentSurfaceProvider = null
-        isBoundToAutoCaptureService = true
+        owner = CameraOwner.AUTO_CAPTURE
         bindCamera(
             owner = serviceLifecycleOwner,
             includeImageCapture = true,
             includeVideoCapture = false,
             attachPreview = false,
             forceFlashOff = true,
-            guard = { isBoundToAutoCaptureService && !isBoundToRecordingService && !isBoundToOverlay },
+            guard = { isBoundToAutoCaptureService },
             onReady = { ready ->
-                if (!ready) isBoundToAutoCaptureService = false
+                if (!ready && isBoundToAutoCaptureService) owner = CameraOwner.NONE
                 onReady(ready)
             },
             onFailure = {
-                isBoundToAutoCaptureService = false
+                if (isBoundToAutoCaptureService) owner = CameraOwner.NONE
                 onReady(false)
             }
         )
@@ -419,8 +433,6 @@ class CameraSessionManager(
     }
 
     internal fun unbindAutoCapture(triggerHandback: Boolean = true) {
-        val wasBound = isBoundToAutoCaptureService
-        isBoundToAutoCaptureService = false
         _state.update {
             it.copy(
                 isAutoCapturing = false,
@@ -428,32 +440,7 @@ class CameraSessionManager(
                 autoNextShotInSec = 0
             )
         }
-        if (!wasBound && (isBoundToOverlay || isBoundToRecordingService)) {
-            return
-        }
-        if (!wasBound && activeCamera == null) {
-            if (triggerHandback) {
-                _state.update { it.copy(handbackTrigger = it.handbackTrigger + 1) }
-            }
-            return
-        }
-        activePreview?.surfaceProvider = null
-        activeCamera = null
-        activePreview = null
-        activeImageCapture = null
-        activeVideoCapture = null
-        val cameraProviderFuture = ProcessCameraProvider.getInstance(appContext)
-        cameraProviderFuture.addListener(
-            {
-                if (activeCamera == null && !isBoundToOverlay && !isBoundToRecordingService && !isBoundToAutoCaptureService) {
-                    runCatching { cameraProviderFuture.get().unbindAll() }
-                }
-                if (triggerHandback) {
-                    _state.update { it.copy(handbackTrigger = it.handbackTrigger + 1) }
-                }
-            },
-            ContextCompat.getMainExecutor(appContext)
-        )
+        releaseOwner(CameraOwner.AUTO_CAPTURE, triggerHandback)
     }
 
     /**
@@ -480,21 +467,21 @@ class CameraSessionManager(
             currentSurfaceProvider = null
         }
 
-        isBoundToOverlay = true
+        owner = CameraOwner.OVERLAY
         bindCamera(
             owner = lifecycleOwner,
             includeImageCapture = true,
             attachPreview = hasVisiblePreview,
-            guard = { isBoundToOverlay && !isBoundToRecordingService && !isBoundToAutoCaptureService },
+            guard = { isBoundToOverlay },
             onReady = { ready ->
-                if (!ready && !_state.value.isRecording && !_state.value.isStartingRecording) {
-                    isBoundToOverlay = false
+                if (!ready && isBoundToOverlay && !_state.value.isRecording && !_state.value.isStartingRecording) {
+                    owner = CameraOwner.NONE
                 }
                 onReady(ready)
             },
             onFailure = {
-                if (!_state.value.isRecording && !_state.value.isStartingRecording) {
-                    isBoundToOverlay = false
+                if (isBoundToOverlay && !_state.value.isRecording && !_state.value.isStartingRecording) {
+                    owner = CameraOwner.NONE
                 }
                 onReady(false)
             }
@@ -502,12 +489,18 @@ class CameraSessionManager(
     }
 
     fun unbindOverlay(triggerHandback: Boolean = true) {
-        val wasBound = isBoundToOverlay
-        isBoundToOverlay = false
-        if (!wasBound && (isBoundToAutoCaptureService || isBoundToRecordingService)) {
+        releaseOwner(CameraOwner.OVERLAY, triggerHandback)
+    }
+
+    private fun releaseOwner(expectedOwner: CameraOwner, triggerHandback: Boolean) {
+        val wasOwned = owner == expectedOwner
+        if (wasOwned) {
+            owner = CameraOwner.NONE
+        } else if (owner != CameraOwner.NONE && owner != CameraOwner.PREVIEW) {
+            // Another background service currently owns CameraX; do not disturb it.
             return
         }
-        if (!wasBound && activeCamera == null) {
+        if (!wasOwned && activeCamera == null) {
             if (triggerHandback) {
                 _state.update { it.copy(handbackTrigger = it.handbackTrigger + 1) }
             }
@@ -521,7 +514,7 @@ class CameraSessionManager(
         val cameraProviderFuture = ProcessCameraProvider.getInstance(appContext)
         cameraProviderFuture.addListener(
             {
-                if (activeCamera == null && !isBoundToOverlay && !isBoundToRecordingService && !isBoundToAutoCaptureService) {
+                if (activeCamera == null && owner == CameraOwner.NONE) {
                     runCatching { cameraProviderFuture.get().unbindAll() }
                 }
                 if (triggerHandback) {
@@ -669,13 +662,13 @@ class CameraSessionManager(
         onTickNotification: (durationMs: Long, isPaused: Boolean) -> Unit,
         onRecordingFinished: () -> Unit
     ) {
-        isBoundToRecordingService = true
+        owner = CameraOwner.RECORDING_SERVICE
 
         bindCamera(
             owner = serviceLifecycleOwner,
             includeImageCapture = false,
             attachPreview = currentSurfaceProvider != null,
-            guard = { isBoundToRecordingService && !isBoundToOverlay && !isBoundToAutoCaptureService },
+            guard = { isBoundToRecordingService },
             onReady = {
                 val vidCapture = activeVideoCapture
                 if (vidCapture == null) {
@@ -776,7 +769,7 @@ class CameraSessionManager(
                 is VideoRecordEvent.Finalize -> {
                     val finalDurationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
                     activeRecording = null
-                    isBoundToRecordingService = false
+                    if (isBoundToRecordingService) owner = CameraOwner.NONE
                     val shouldHandback = !isBoundToOverlay
                     _state.update {
                         it.copy(
@@ -807,7 +800,7 @@ class CameraSessionManager(
         error: Throwable?,
         onRecordingFinished: () -> Unit
     ) {
-        isBoundToRecordingService = false
+        if (isBoundToRecordingService) owner = CameraOwner.NONE
         activeRecording = null
         _state.update {
             it.copy(
@@ -836,7 +829,7 @@ class CameraSessionManager(
             rec.stop()
             return true
         } else if (isBoundToRecordingService) {
-            isBoundToRecordingService = false
+            owner = CameraOwner.NONE
             _state.update {
                 it.copy(
                     isRecording = false,
@@ -881,7 +874,39 @@ class CameraSessionManager(
 
     fun setBurstFlashOverride(disableFlash: Boolean) {
         val capture = activeImageCapture ?: return
-        capture.flashMode = if (disableFlash) ImageCapture.FLASH_MODE_OFF else _state.value.flashMode
+        val effectiveFlash = if (disableFlash || !appSettings.state.value.flashAllowed) {
+            ImageCapture.FLASH_MODE_OFF
+        } else {
+            _state.value.flashMode
+        }
+        capture.flashMode = effectiveFlash
+    }
+
+    /**
+     * Captures up to [maxShots] consecutive frames grouped under one burst ID,
+     * disabling flash for the duration of the burst and restoring it afterward.
+     */
+    suspend fun captureBurstSequence(
+        maxShots: Int = MAX_BURST_SHOTS,
+        shouldContinue: () -> Boolean,
+        onFrameCaptured: (count: Int) -> Unit = {}
+    ): Int {
+        val burstGroupId = "BURST_${System.currentTimeMillis()}"
+        var captured = 0
+        setBurstFlashOverride(disableFlash = true)
+        try {
+            while (shouldContinue() && captured < maxShots) {
+                val suffix = String.format(Locale.US, "%02d", captured + 1)
+                val targetFile = repository.createPhotoFile(burstSuffix = suffix)
+                if (!captureBurstFrame(targetFile)) break
+                captured++
+                repository.registerCapturedPhoto(file = targetFile, burstGroupId = burstGroupId)
+                onFrameCaptured(captured)
+            }
+        } finally {
+            setBurstFlashOverride(disableFlash = false)
+        }
+        return captured
     }
 
     suspend fun captureBurstFrame(targetFile: File): Boolean {
@@ -943,5 +968,9 @@ class CameraSessionManager(
                 )
             }
         }
+    }
+
+    companion object {
+        const val MAX_BURST_SHOTS = 30
     }
 }

@@ -30,6 +30,9 @@ interface MediaDao {
     @Query("UPDATE media_items SET isFavorite = :isFavorite WHERE id = :id")
     suspend fun updateFavorite(id: Long, isFavorite: Boolean)
 
+    @Query("UPDATE media_items SET isFavorite = :isFavorite WHERE id IN (:ids)")
+    suspend fun updateFavorites(ids: List<Long>, isFavorite: Boolean)
+
     @Query("UPDATE media_items SET isExported = 1, exportedUri = :exportedUri WHERE id = :id")
     suspend fun markExported(id: Long, exportedUri: String)
 

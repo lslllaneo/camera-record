@@ -10,6 +10,12 @@ enum class ThemeMode(val label: String) {
     LIGHT("浅色"),
     DARK("深色");
 
+    fun isDarkTheme(systemDark: Boolean): Boolean = when (this) {
+        SYSTEM -> systemDark
+        DARK -> true
+        LIGHT -> false
+    }
+
     companion object {
         fun fromStored(name: String?): ThemeMode =
             entries.firstOrNull { it.name == name } ?: SYSTEM

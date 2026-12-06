@@ -2,13 +2,10 @@ package com.record.camera.camera
 
 import android.Manifest
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.content.pm.ServiceInfo
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
@@ -16,7 +13,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
-import com.record.camera.MainActivity
 import com.record.camera.VelumApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -258,7 +254,7 @@ class AutoCaptureService : LifecycleService() {
             this,
             NOTIFICATION_ID,
             buildNotification(),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            ServiceNotifications.cameraForegroundServiceType(includeMic = false)
         )
         startedForeground = true
         isRunning = true
@@ -283,15 +279,7 @@ class AutoCaptureService : LifecycleService() {
             else -> "正在静默拍摄中…"
         }
 
-        val openIntent = PendingIntent.getActivity(
-            this,
-            20,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
+        val openIntent = ServiceNotifications.openMainAppPendingIntent(this, 20)
         val pauseLabel = if (isPaused) "继续" else "暂停"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_camera)
@@ -302,32 +290,30 @@ class AutoCaptureService : LifecycleService() {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setContentIntent(openIntent)
-            .addAction(0, pauseLabel, servicePendingIntent(21, ACTION_TOGGLE_PAUSE))
-            .addAction(0, "停止", servicePendingIntent(22, ACTION_STOP))
+            .addAction(
+                0,
+                pauseLabel,
+                ServiceNotifications.serviceActionPendingIntent(
+                    this, AutoCaptureService::class.java, 21, ACTION_TOGGLE_PAUSE
+                )
+            )
+            .addAction(
+                0,
+                "停止",
+                ServiceNotifications.serviceActionPendingIntent(
+                    this, AutoCaptureService::class.java, 22, ACTION_STOP
+                )
+            )
             .build()
     }
 
-    private fun servicePendingIntent(requestCode: Int, action: String): PendingIntent {
-        return PendingIntent.getService(
-            this,
-            requestCode,
-            Intent(this, AutoCaptureService::class.java).setAction(action),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-    }
-
     private fun ensureChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "自动盲拍",
-            NotificationManager.IMPORTANCE_LOW
-        ).apply {
+        ServiceNotifications.ensureSilentChannel(
+            notificationManager = notificationManager,
+            channelId = CHANNEL_ID,
+            name = "自动盲拍",
             description = "后台定时静默盲拍运行状态"
-            setShowBadge(false)
-            enableVibration(false)
-            setSound(null, null)
-        }
-        notificationManager.createNotificationChannel(channel)
+        )
     }
 
     companion object {
@@ -362,13 +348,12 @@ class AutoCaptureService : LifecycleService() {
         }
 
         fun requestStop(context: Context) {
-            if (!isRunning) return
-            val intent = Intent(context, AutoCaptureService::class.java)
-                .setAction(ACTION_STOP)
-            runCatching { context.startService(intent) }
-                .onFailure {
-                    runCatching { context.stopService(Intent(context, AutoCaptureService::class.java)) }
-                }
+            ServiceNotifications.requestStopService(
+                context = context,
+                serviceClass = AutoCaptureService::class.java,
+                stopAction = ACTION_STOP,
+                isRunning = isRunning
+            )
         }
     }
 }

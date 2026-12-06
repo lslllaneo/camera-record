@@ -26,7 +26,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.record.camera.camera.AutoCaptureService
 import com.record.camera.camera.FloatingCameraService
-import com.record.camera.data.ThemeMode
 import com.record.camera.ui.camera.CameraScreen
 import com.record.camera.ui.gallery.GalleryFilter
 import com.record.camera.ui.gallery.GalleryScreen
@@ -79,12 +78,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val appSettingsState by app.appSettings.state.collectAsStateWithLifecycle()
-            val systemDark = isSystemInDarkTheme()
-            val isDark = when (appSettingsState.themeMode) {
-                ThemeMode.SYSTEM -> systemDark
-                ThemeMode.DARK -> true
-                ThemeMode.LIGHT -> false
-            }
+            val isDark = appSettingsState.themeMode.isDarkTheme(isSystemInDarkTheme())
 
             VelumTheme(darkTheme = isDark) {
                 LaunchedEffect(Unit) {

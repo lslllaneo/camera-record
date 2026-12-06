@@ -37,23 +37,18 @@ class VelumControlTileService : TileService() {
     private fun syncTile() {
         val tile = qsTile ?: return
         val state = sessionManager.state.value
-        val recording = CameraRecordingService.isRunning ||
-            sessionManager.isBoundToRecordingService ||
-            state.isRecording ||
-            state.isStartingRecording
-        val autoCapturing = AutoCaptureService.isRunning || sessionManager.isBoundToAutoCaptureService
-        val floating = FloatingCameraService.isRunning || sessionManager.isBoundToOverlay
+        val status = CameraServiceCoordinator.queryStatus(sessionManager)
 
         tile.label = getString(R.string.tile_velum)
         tile.icon = Icon.createWithResource(this, R.drawable.ic_tile_velum)
 
         when {
-            recording -> {
+            status.recording -> {
                 tile.state = Tile.STATE_ACTIVE
                 tile.subtitle = if (state.isPaused) "录像暂停" else "录像中"
             }
 
-            autoCapturing -> {
+            status.autoCapturing -> {
                 tile.state = Tile.STATE_ACTIVE
                 tile.subtitle = when {
                     state.isAutoCapturePaused -> "盲拍暂停"
@@ -62,7 +57,7 @@ class VelumControlTileService : TileService() {
                 }
             }
 
-            floating -> {
+            status.floating -> {
                 tile.state = Tile.STATE_ACTIVE
                 tile.subtitle = "悬浮窗"
             }

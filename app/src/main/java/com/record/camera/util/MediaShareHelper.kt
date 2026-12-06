@@ -8,18 +8,11 @@ import com.record.camera.data.MediaType
 import java.io.File
 
 object MediaShareHelper {
-    fun shareItem(context: Context, item: MediaItemEntity) {
-        val file = File(item.filePath)
-        if (!file.exists()) return
 
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
-        val mime = if (item.mediaType == MediaType.VIDEO) "video/mp4" else "image/jpeg"
+    fun shareItem(context: Context, item: MediaItemEntity) {
+        val uri = fileUri(context, item) ?: return
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = mime
+            type = mimeTypeFor(item.mediaType)
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -36,22 +29,15 @@ object MediaShareHelper {
         var hasPhoto = false
         var hasVideo = false
         items.forEach { item ->
-            val file = File(item.filePath)
-            if (file.exists()) {
-                val uri = FileProvider.getUriForFile(
-                    context,
-                    "${context.packageName}.fileprovider",
-                    file
-                )
-                uris.add(uri)
-                if (item.mediaType == MediaType.VIDEO) hasVideo = true else hasPhoto = true
-            }
+            val uri = fileUri(context, item) ?: return@forEach
+            uris.add(uri)
+            if (item.mediaType == MediaType.VIDEO) hasVideo = true else hasPhoto = true
         }
         if (uris.isEmpty()) return
         val mime = when {
             hasPhoto && hasVideo -> "*/*"
-            hasVideo -> "video/mp4"
-            else -> "image/jpeg"
+            hasVideo -> mimeTypeFor(MediaType.VIDEO)
+            else -> mimeTypeFor(MediaType.PHOTO)
         }
         val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
             type = mime
@@ -62,17 +48,9 @@ object MediaShareHelper {
     }
 
     fun openExternally(context: Context, item: MediaItemEntity): Boolean {
-        val file = File(item.filePath)
-        if (!file.exists()) return false
-
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            file
-        )
-        val mime = if (item.mediaType == MediaType.VIDEO) "video/mp4" else "image/jpeg"
+        val uri = fileUri(context, item) ?: return false
         val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, mime)
+            setDataAndType(uri, mimeTypeFor(item.mediaType))
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         return runCatching {
@@ -80,4 +58,13 @@ object MediaShareHelper {
             true
         }.getOrDefault(false)
     }
+
+    private fun fileUri(context: Context, item: MediaItemEntity): android.net.Uri? {
+        val file = File(item.filePath)
+        if (!file.exists()) return null
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
+
+    private fun mimeTypeFor(type: MediaType): String =
+        if (type == MediaType.VIDEO) "video/mp4" else "image/jpeg"
 }
