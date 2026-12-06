@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +17,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -51,7 +53,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -92,7 +93,9 @@ import com.record.camera.data.MediaItemEntity
 import com.record.camera.data.MediaRepository
 import com.record.camera.data.MediaType
 import com.record.camera.ui.gallery.GalleryFilter
-import com.record.camera.ui.theme.VelumThemeTokens
+import com.record.camera.ui.theme.CameraOverlayColors
+import com.record.camera.ui.theme.VelumMotion
+import com.record.camera.ui.theme.VelumRadius
 import com.record.camera.util.Formatters
 import com.record.camera.util.MediaShareHelper
 import kotlinx.coroutines.CoroutineScope
@@ -116,19 +119,14 @@ fun ViewerScreen(
     }?.state?.collectAsStateWithLifecycle()?.value?.hapticsEnabled == true
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    val colors = MaterialTheme.colorScheme
-    val extra = VelumThemeTokens.extra
+    val videoControlsBridge = remember { VideoControlsBridge() }
 
     var showChrome by remember { mutableStateOf(true) }
-    // Video playback preferences persist across swipes in the same viewing session.
-    // Defaults to muted on first play (Option C).
     var isVideoMuted by rememberSaveable { mutableStateOf(true) }
     var videoPlaybackSpeed by rememberSaveable { mutableFloatStateOf(1f) }
-
-    // Pending-delete items for zero-popup instant culling with Undo!
     var pendingDeleteMap by remember { mutableStateOf<Map<Long, MediaItemEntity>>(emptyMap()) }
 
-    // Commit any un-undone deletions if user leaves ViewerScreen
+    // Commit any un-undone deletions when leaving ViewerScreen
     DisposableEffect(Unit) {
         onDispose {
             val leftovers = pendingDeleteMap.values.toList()
@@ -140,8 +138,6 @@ fun ViewerScreen(
         }
     }
 
-    // Wait for Room's initial emission before deciding the list is empty;
-    // otherwise frame 1 sees emptyList() and immediately pops back to GalleryScreen.
     val allItems = loadedItems
     if (allItems == null) {
         Box(
@@ -156,7 +152,6 @@ fun ViewerScreen(
         allItems.mapNotNull { it.burstGroupId }.groupingBy { it }.eachCount()
     }
 
-    // Respect the filter from GalleryScreen (and keep initial item visible if its status changed mid-view)
     val visibleItems = remember(allItems, activeFilter, pendingDeleteMap, burstCounts) {
         val base = when (activeFilter) {
             GalleryFilter.ALL -> allItems
@@ -182,7 +177,6 @@ fun ViewerScreen(
                 onBack()
             }
         }
-        // Still allow Undo snackbar if the very last item was just discarded
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -203,14 +197,7 @@ fun ViewerScreen(
         pageCount = { visibleItems.size }
     )
     val filmstripState = rememberLazyListState()
-
-    LaunchedEffect(pagerState.currentPage, visibleItems.size) {
-        if (visibleItems.isNotEmpty()) {
-            filmstripState.animateScrollToItem(
-                index = pagerState.currentPage.coerceIn(0, visibleItems.lastIndex)
-            )
-        }
-    }
+    val density = LocalDensity.current
 
     val currentItem = visibleItems.getOrNull(pagerState.currentPage) ?: visibleItems.first()
 
@@ -246,189 +233,210 @@ fun ViewerScreen(
         }
     }
 
-    val topBarGradient = listOf(Color.Black.copy(alpha = 0.78f), Color.Black.copy(alpha = 0.36f), Color.Transparent)
-    val bottomDeckGradient = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f), Color.Black.copy(alpha = 0.92f))
+    val topBarGradient = listOf(Color.Black.copy(alpha = 0.78f), Color.Black.copy(alpha = 0.34f), Color.Transparent)
+    val bottomDeckGradient = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f), Color.Black.copy(alpha = 0.94f))
     val chromeFg = Color.White
     val chromeSubtle = Color.White.copy(alpha = 0.72f)
 
-    Scaffold(
-        containerColor = Color.Black,
-        snackbarHost = {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+        val halfViewportPx = with(density) { (maxWidth / 2 - 26.dp).roundToPx().coerceAtLeast(0) }
+
+        // Keep active filmstrip thumbnail centered nicely in the strip
+        LaunchedEffect(pagerState.currentPage, visibleItems.size, halfViewportPx) {
+            if (visibleItems.isNotEmpty()) {
+                filmstripState.animateScrollToItem(
+                    index = pagerState.currentPage.coerceIn(0, visibleItems.lastIndex),
+                    scrollOffset = -halfViewportPx
+                )
+            }
+        }
+
+        // Main Swipable Pager
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize(),
+            key = { index -> visibleItems.getOrNull(index)?.id ?: index }
+        ) { page ->
+            val item = visibleItems.getOrNull(page) ?: return@HorizontalPager
+            val isCurrentPage = page == pagerState.currentPage
+            if (item.mediaType == MediaType.VIDEO) {
+                ModernVideoPlayer(
+                    filePath = item.filePath,
+                    isActive = isCurrentPage,
+                    chromeVisible = showChrome,
+                    isMuted = isVideoMuted,
+                    playbackSpeed = videoPlaybackSpeed,
+                    controlsBridge = videoControlsBridge,
+                    onChromeVisibleChange = { showChrome = it },
+                    onSwipeDownDismiss = onBack
+                )
+            } else {
+                ZoomablePhotoPage(
+                    filePath = item.filePath,
+                    onSingleTap = { showChrome = !showChrome },
+                    onSwipeDownDismiss = onBack,
+                    onSwipeUpDiscard = { discardCurrentWithUndo(item) }
+                )
+            }
+        }
+
+        // Top Info Overlay
+        AnimatedVisibility(
+            visible = showChrome,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(colors = topBarGradient))
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "返回",
+                        tint = chromeFg
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = Formatters.formatFullDateTime(currentItem.createdAt),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = chromeFg
+                    )
+                    Text(
+                        text = "${pagerState.currentPage + 1}/${visibleItems.size} · ${if (currentItem.mediaType == MediaType.VIDEO) "视频" else "照片"} · ${Formatters.formatFileSize(currentItem.fileSizeBytes)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = chromeSubtle
+                    )
+                }
+
+                if (burstPositionLabel != null) {
+                    Surface(
+                        shape = RoundedCornerShape(VelumRadius.Pill),
+                        color = CameraOverlayColors.AmberSoft,
+                        border = BorderStroke(1.dp, CameraOverlayColors.Amber.copy(alpha = 0.5f)),
+                        modifier = Modifier.padding(end = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.BurstMode,
+                                contentDescription = null,
+                                tint = CameraOverlayColors.Amber,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = burstPositionLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CameraOverlayColors.Amber
+                            )
+                        }
+                    }
+                }
+
+                if (currentItem.isExported) {
+                    Surface(
+                        shape = RoundedCornerShape(VelumRadius.Pill),
+                        color = CameraOverlayColors.Emerald.copy(alpha = 0.16f),
+                        border = BorderStroke(1.dp, CameraOverlayColors.Emerald.copy(alpha = 0.5f)),
+                        modifier = Modifier.padding(end = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = null,
+                                tint = CameraOverlayColors.Emerald,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "已导出",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CameraOverlayColors.Emerald
+                            )
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = {
+                        val opened = MediaShareHelper.openExternally(context, currentItem)
+                        if (!opened) {
+                            scope.launch {
+                                snackbarHostState.showSnackbar("未找到可打开此文件的系统应用")
+                            }
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = "用系统应用打开",
+                        tint = chromeFg
+                    )
+                }
+            }
+        }
+
+        // Unified Bottom Stack: Snackbar + (optional Video Bar) + Filmstrip + Quick-Cull Deck
+        // Guaranteed zero overlap on all screen sizes & font scales!
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding(),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.padding(
-                    bottom = when {
-                        !showChrome -> 20.dp
-                        currentItem.mediaType == MediaType.VIDEO -> 216.dp
-                        else -> 148.dp
-                    }
-                )
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
             )
-        }
-    ) { _ ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black)
-        ) {
-            // Main Swipable Pager
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-                key = { index -> visibleItems.getOrNull(index)?.id ?: index }
-            ) { page ->
-                val item = visibleItems.getOrNull(page) ?: return@HorizontalPager
-                val isCurrentPage = page == pagerState.currentPage
-                if (item.mediaType == MediaType.VIDEO) {
-                    ModernVideoPlayer(
-                        filePath = item.filePath,
-                        isActive = isCurrentPage,
-                        chromeVisible = showChrome,
-                        isMuted = isVideoMuted,
-                        playbackSpeed = videoPlaybackSpeed,
-                        onToggleMute = { isVideoMuted = !isVideoMuted },
-                        onCycleSpeed = {
-                            videoPlaybackSpeed = when {
-                                videoPlaybackSpeed < 1.25f -> 1.5f
-                                videoPlaybackSpeed < 1.75f -> 2.0f
-                                else -> 1.0f
-                            }
-                        },
-                        onChromeVisibleChange = { showChrome = it }
-                    )
-                } else {
-                    ZoomablePhotoPage(
-                        filePath = item.filePath,
-                        onSingleTap = { showChrome = !showChrome },
-                        onSwipeDownDismiss = onBack
-                    )
-                }
-            }
 
-            // Top Info Overlay (toggles with single tap)
             AnimatedVisibility(
                 visible = showChrome,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier.align(Alignment.TopCenter)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Brush.verticalGradient(colors = topBarGradient))
-                        .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "返回",
-                            tint = chromeFg
-                        )
-                    }
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = Formatters.formatFullDateTime(currentItem.createdAt),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = chromeFg
-                        )
-                        Text(
-                            text = "${pagerState.currentPage + 1}/${visibleItems.size} · ${if (currentItem.mediaType == MediaType.VIDEO) "视频" else "照片"} · ${Formatters.formatFileSize(currentItem.fileSizeBytes)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = chromeSubtle
-                        )
-                    }
-
-                    if (burstPositionLabel != null) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = extra.accentSoft,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, extra.accent.copy(alpha = 0.5f)),
-                            modifier = Modifier.padding(end = 6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.BurstMode,
-                                    contentDescription = null,
-                                    tint = extra.accent,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = burstPositionLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = extra.accent
-                                )
-                            }
-                        }
-                    }
-
-                    if (currentItem.isExported) {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = extra.emerald.copy(alpha = 0.16f),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, extra.emerald.copy(alpha = 0.5f)),
-                            modifier = Modifier.padding(end = 4.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CheckCircle,
-                                    contentDescription = null,
-                                    tint = extra.emerald,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Text(
-                                    text = "已导出",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = extra.emerald
-                                )
-                            }
-                        }
-                    }
-
-                    IconButton(
-                        onClick = {
-                            val opened = MediaShareHelper.openExternally(context, currentItem)
-                            if (!opened) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar("未找到可打开此文件的系统应用")
-                                }
-                            }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = "用系统应用打开",
-                            tint = chromeFg
-                        )
-                    }
-                }
-            }
-
-            // Bottom Filmstrip + Quick-Cull Action Deck (toggles with single tap)
-            AnimatedVisibility(
-                visible = showChrome,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier.align(Alignment.BottomCenter)
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(160))
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(Brush.verticalGradient(colors = bottomDeckGradient))
-                        .navigationBarsPadding()
-                        .padding(top = 14.dp, bottom = 10.dp)
+                        .padding(top = 12.dp, bottom = 10.dp)
                 ) {
-                    // Filmstrip Thumbnail Scroller
+                    // Video shows frameless modern scrubber above the shared media filmstrip
+                    if (currentItem.mediaType == MediaType.VIDEO) {
+                        ModernVideoControlBar(
+                            bridge = videoControlsBridge,
+                            isMuted = isVideoMuted,
+                            playbackSpeed = videoPlaybackSpeed,
+                            onToggleMute = { isVideoMuted = !isVideoMuted },
+                            onCycleSpeed = {
+                                videoPlaybackSpeed = when {
+                                    videoPlaybackSpeed < 1.25f -> 1.5f
+                                    videoPlaybackSpeed < 1.75f -> 2.0f
+                                    else -> 1.0f
+                                }
+                            }
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+
+                    // Centered Filmstrip Thumbnail Scroller (always visible for quick photo/video switching)
                     LazyRow(
                         state = filmstripState,
                         contentPadding = PaddingValues(horizontal = 16.dp),
@@ -442,7 +450,7 @@ fun ViewerScreen(
                                 !isCurrent
                             Box(
                                 modifier = Modifier
-                                    .size(width = if (isCurrent) 52.dp else 44.dp, height = 52.dp)
+                                    .size(width = if (isCurrent) 50.dp else 42.dp, height = 46.dp)
                                     .clip(RoundedCornerShape(8.dp))
                                     .border(
                                         width = when {
@@ -451,8 +459,8 @@ fun ViewerScreen(
                                             else -> 0.5.dp
                                         },
                                         color = when {
-                                            isCurrent -> extra.accent
-                                            isSameBurst -> extra.accent.copy(alpha = 0.45f)
+                                            isCurrent -> CameraOverlayColors.Amber
+                                            isSameBurst -> CameraOverlayColors.Amber.copy(alpha = 0.45f)
                                             else -> Color.White.copy(alpha = 0.22f)
                                         },
                                         shape = RoundedCornerShape(8.dp)
@@ -474,7 +482,7 @@ fun ViewerScreen(
                                         tint = Color.White,
                                         modifier = Modifier
                                             .align(Alignment.Center)
-                                            .size(18.dp)
+                                            .size(16.dp)
                                     )
                                 }
                                 if (thumb.isFavorite) {
@@ -482,9 +490,9 @@ fun ViewerScreen(
                                         modifier = Modifier
                                             .align(Alignment.BottomStart)
                                             .padding(3.dp)
-                                            .size(7.dp)
+                                            .size(6.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFFF59E0B))
+                                            .background(CameraOverlayColors.Amber)
                                     )
                                 }
                                 if (thumb.isExported) {
@@ -492,9 +500,9 @@ fun ViewerScreen(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
                                             .padding(3.dp)
-                                            .size(7.dp)
+                                            .size(6.dp)
                                             .clip(CircleShape)
-                                            .background(extra.emerald)
+                                            .background(CameraOverlayColors.Emerald)
                                     )
                                 }
                             }
@@ -514,14 +522,14 @@ fun ViewerScreen(
                         CullActionButton(
                             icon = Icons.Rounded.DeleteOutline,
                             label = "丢弃",
-                            tint = extra.crimson,
+                            tint = CameraOverlayColors.Crimson,
                             onClick = { discardCurrentWithUndo(currentItem) }
                         )
 
                         CullActionButton(
                             icon = if (currentItem.isFavorite) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                             label = if (currentItem.isFavorite) "已标星" else "标星",
-                            tint = if (currentItem.isFavorite) extra.accent else chromeFg,
+                            tint = if (currentItem.isFavorite) CameraOverlayColors.Amber else chromeFg,
                             onClick = {
                                 if (hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 scope.launch { repository.toggleFavorite(currentItem) }
@@ -548,10 +556,10 @@ fun ViewerScreen(
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (currentItem.isExported) Color.White.copy(alpha = 0.14f) else colors.primary,
-                                contentColor = if (currentItem.isExported) extra.emerald else colors.onPrimary
+                                containerColor = if (currentItem.isExported) Color.White.copy(alpha = 0.14f) else CameraOverlayColors.Amber,
+                                contentColor = if (currentItem.isExported) CameraOverlayColors.Emerald else CameraOverlayColors.Obsidian
                             ),
-                            shape = RoundedCornerShape(22.dp),
+                            shape = RoundedCornerShape(VelumRadius.Pill),
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                         ) {
                             Icon(
@@ -574,25 +582,28 @@ fun ViewerScreen(
 
 /**
  * Smooth zoomable photo page:
- * - Animated double-tap zoom (1x <-> 2.5x) centered towards the tapped position
- * - Two-finger pinch zoom & bounded pan (never pans off into black void)
+ * - Animated double-tap zoom (1x <-> 2.5x) centered towards tapped position
+ * - Two-finger pinch zoom & bounded pan
  * - Single-tap toggles immersive chrome
- * - Gentle downward swipe when unzoomed returns to the vault grid
+ * - Swipe down when unzoomed -> returns to vault grid with spring bounce-back
+ * - Swipe up when unzoomed -> quick discard with Undo snackbar
  */
 @Composable
 private fun ZoomablePhotoPage(
     filePath: String,
     onSingleTap: () -> Unit,
-    onSwipeDownDismiss: () -> Unit
+    onSwipeDownDismiss: () -> Unit,
+    onSwipeUpDiscard: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val dismissThresholdPx = with(LocalDensity.current) { 110.dp.toPx() }
+    val discardThresholdPx = with(LocalDensity.current) { 120.dp.toPx() }
 
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     val scaleAnim = remember(filePath) { Animatable(1f) }
     val offsetXAnim = remember(filePath) { Animatable(0f) }
     val offsetYAnim = remember(filePath) { Animatable(0f) }
-    var dismissDragY by remember(filePath) { mutableFloatStateOf(0f) }
+    val verticalDragY = remember(filePath) { Animatable(0f) }
 
     fun clampOffset(x: Float, y: Float, scale: Float): Offset {
         if (scale <= 1.02f || containerSize.width <= 0 || containerSize.height <= 0) {
@@ -606,12 +617,14 @@ private fun ZoomablePhotoPage(
         )
     }
 
-    val dismissProgress = (dismissDragY / (dismissThresholdPx * 2f)).coerceIn(0f, 1f)
+    val dragVal = verticalDragY.value
+    val dismissProgress = (dragVal / (dismissThresholdPx * 2f)).coerceIn(0f, 1f)
+    val discardProgress = (-dragVal / discardThresholdPx).coerceIn(0f, 1f)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = (1f - dismissProgress * 0.5f).coerceIn(0.4f, 1f)))
+            .background(Color.Black.copy(alpha = (1f - dismissProgress * 0.55f).coerceIn(0.35f, 1f)))
             .onSizeChanged { containerSize = it }
             .pointerInput(filePath) {
                 detectTapGestures(
@@ -641,7 +654,7 @@ private fun ZoomablePhotoPage(
             .pointerInput(filePath) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
-                    var verticalDismissActive = false
+                    var verticalDragMode = 0 // 0=none, 1=downDismiss, -1=upDiscard
                     var totalDx = 0f
                     var totalDy = 0f
 
@@ -652,8 +665,8 @@ private fun ZoomablePhotoPage(
                         val panChange = event.calculatePan()
 
                         if (pointerCount >= 2) {
-                            verticalDismissActive = false
-                            dismissDragY = 0f
+                            verticalDragMode = 0
+                            scope.launch { verticalDragY.snapTo(0f) }
                             val newScale = (scaleAnim.value * zoomChange).coerceIn(1f, 5f)
                             val clamped = clampOffset(
                                 offsetXAnim.value + panChange.x,
@@ -680,35 +693,54 @@ private fun ZoomablePhotoPage(
                         } else if (panChange != Offset.Zero) {
                             totalDx += panChange.x
                             totalDy += panChange.y
-                            if (!verticalDismissActive && totalDy > 24f && abs(totalDy) > abs(totalDx) * 1.6f) {
-                                verticalDismissActive = true
+                            if (verticalDragMode == 0 && abs(totalDy) > 24f && abs(totalDy) > abs(totalDx) * 1.6f) {
+                                verticalDragMode = if (totalDy > 0f) 1 else -1
                             }
-                            if (verticalDismissActive) {
-                                dismissDragY = (dismissDragY + panChange.y).coerceAtLeast(0f)
+                            if (verticalDragMode != 0) {
+                                val nextY = if (verticalDragMode == 1) {
+                                    (verticalDragY.value + panChange.y).coerceAtLeast(0f)
+                                } else {
+                                    (verticalDragY.value + panChange.y).coerceAtMost(0f)
+                                }
+                                scope.launch { verticalDragY.snapTo(nextY) }
                                 event.changes.forEach { it.consume() }
                             }
                         }
                     } while (event.changes.any { it.pressed })
 
-                    if (verticalDismissActive) {
-                        if (dismissDragY >= dismissThresholdPx) {
-                            dismissDragY = 0f
-                            onSwipeDownDismiss()
-                        } else {
-                            dismissDragY = 0f
+                    when (verticalDragMode) {
+                        1 -> {
+                            if (verticalDragY.value >= dismissThresholdPx) {
+                                onSwipeDownDismiss()
+                            } else {
+                                scope.launch { verticalDragY.animateTo(0f, VelumMotion.bouncySpring()) }
+                            }
                         }
-                    } else if (scaleAnim.value <= 1.05f) {
-                        scope.launch {
-                            scaleAnim.snapTo(1f)
-                            offsetXAnim.snapTo(0f)
-                            offsetYAnim.snapTo(0f)
+
+                        -1 -> {
+                            if (-verticalDragY.value >= discardThresholdPx) {
+                                scope.launch { verticalDragY.snapTo(0f) }
+                                onSwipeUpDiscard()
+                            } else {
+                                scope.launch { verticalDragY.animateTo(0f, VelumMotion.bouncySpring()) }
+                            }
+                        }
+
+                        else -> {
+                            if (scaleAnim.value <= 1.05f) {
+                                scope.launch {
+                                    scaleAnim.animateTo(1f, VelumMotion.snappySpring())
+                                    offsetXAnim.animateTo(0f, VelumMotion.snappySpring())
+                                    offsetYAnim.animateTo(0f, VelumMotion.snappySpring())
+                                }
+                            }
                         }
                     }
                 }
             },
         contentAlignment = Alignment.Center
     ) {
-        val dismissScale = (1f - dismissProgress * 0.14f).coerceIn(0.86f, 1f)
+        val visualScale = (1f - dismissProgress * 0.14f - discardProgress * 0.12f).coerceIn(0.84f, 1f)
         AsyncImage(
             model = File(filePath),
             contentDescription = null,
@@ -716,12 +748,45 @@ private fun ZoomablePhotoPage(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer(
-                    scaleX = scaleAnim.value * dismissScale,
-                    scaleY = scaleAnim.value * dismissScale,
+                    scaleX = scaleAnim.value * visualScale,
+                    scaleY = scaleAnim.value * visualScale,
                     translationX = offsetXAnim.value,
-                    translationY = offsetYAnim.value + dismissDragY
+                    translationY = offsetYAnim.value + dragVal,
+                    alpha = (1f - discardProgress * 0.45f).coerceIn(0.45f, 1f)
                 )
         )
+
+        // Subtle swipe-up discard cue pill
+        if (discardProgress > 0.15f) {
+            val readyToDiscard = discardProgress >= 0.95f
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 180.dp),
+                shape = RoundedCornerShape(VelumRadius.Pill),
+                color = if (readyToDiscard) CameraOverlayColors.Crimson else CameraOverlayColors.GlassBgStrong,
+                border = BorderStroke(1.dp, CameraOverlayColors.Crimson.copy(alpha = 0.7f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (readyToDiscard) "松手丢弃" else "上滑快速丢弃",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
     }
 }
 

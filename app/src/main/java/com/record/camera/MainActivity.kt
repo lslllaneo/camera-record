@@ -2,17 +2,22 @@ package com.record.camera
 
 import android.graphics.Color
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -21,13 +26,22 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.record.camera.camera.AutoCaptureService
 import com.record.camera.camera.FloatingCameraService
+import com.record.camera.data.ThemeMode
 import com.record.camera.ui.camera.CameraScreen
 import com.record.camera.ui.gallery.GalleryFilter
 import com.record.camera.ui.gallery.GalleryScreen
 import com.record.camera.ui.theme.VelumTheme
 import com.record.camera.ui.viewer.ViewerScreen
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 
 class MainActivity : ComponentActivity() {
+
+    private val _volumeShutterEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val volumeShutterEvents = _volumeShutterEvents.asSharedFlow()
+
+    @Volatile
+    private var isCameraRouteActive: Boolean = true
 
     override fun onResume() {
         super.onResume()
@@ -37,6 +51,21 @@ class MainActivity : ComponentActivity() {
         if (AutoCaptureService.isRunning && app.appSettings.state.value.autoStopOnAppResume) {
             AutoCaptureService.requestStop(this)
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (isCameraRouteActive &&
+            (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            val app = application as VelumApplication
+            if (app.appSettings.state.value.volumeKeyShutter) {
+                if (event?.repeatCount == 0) {
+                    _volumeShutterEvents.tryEmit(Unit)
+                }
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,7 +78,13 @@ class MainActivity : ComponentActivity() {
         val sessionManager = app.cameraSessionManager
 
         setContent {
-            val isDark = isSystemInDarkTheme()
+            val appSettingsState by app.appSettings.state.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (appSettingsState.themeMode) {
+                ThemeMode.SYSTEM -> systemDark
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+            }
 
             VelumTheme(darkTheme = isDark) {
                 LaunchedEffect(Unit) {
@@ -59,6 +94,10 @@ class MainActivity : ComponentActivity() {
                 val navController = rememberNavController()
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route ?: "camera"
+
+                LaunchedEffect(currentRoute) {
+                    isCameraRouteActive = currentRoute == "camera"
+                }
 
                 val useDarkSystemBars = (currentRoute == "camera") ||
                     currentRoute.startsWith("viewer") ||
@@ -78,13 +117,14 @@ class MainActivity : ComponentActivity() {
                 NavHost(
                     navController = navController,
                     startDestination = "camera",
-                    enterTransition = { fadeIn() },
-                    exitTransition = { fadeOut() }
+                    enterTransition = { fadeIn(tween(200)) },
+                    exitTransition = { fadeOut(tween(180)) }
                 ) {
                     composable("camera") {
                         CameraScreen(
                             repository = repository,
                             sessionManager = sessionManager,
+                            volumeShutterEvents = volumeShutterEvents,
                             onOpenGallery = {
                                 navController.navigate("gallery")
                             }
@@ -93,10 +133,14 @@ class MainActivity : ComponentActivity() {
 
                     composable(
                         route = "gallery",
-                        enterTransition = { slideInHorizontally { it / 4 } + fadeIn() },
-                        exitTransition = { fadeOut() },
-                        popEnterTransition = { fadeIn() },
-                        popExitTransition = { slideOutHorizontally { it / 4 } + fadeOut() }
+                        enterTransition = {
+                            slideInHorizontally(tween(260)) { it / 5 } + fadeIn(tween(220))
+                        },
+                        exitTransition = { fadeOut(tween(180)) },
+                        popEnterTransition = { fadeIn(tween(200)) },
+                        popExitTransition = {
+                            slideOutHorizontally(tween(240)) { it / 5 } + fadeOut(tween(180))
+                        }
                     ) {
                         GalleryScreen(
                             repository = repository,
@@ -112,7 +156,15 @@ class MainActivity : ComponentActivity() {
                         arguments = listOf(
                             navArgument("mediaId") { type = NavType.LongType },
                             navArgument("filter") { type = NavType.StringType }
-                        )
+                        ),
+                        enterTransition = {
+                            scaleIn(initialScale = 0.94f, animationSpec = tween(220)) + fadeIn(tween(200))
+                        },
+                        exitTransition = { fadeOut(tween(160)) },
+                        popEnterTransition = { fadeIn(tween(180)) },
+                        popExitTransition = {
+                            scaleOut(targetScale = 0.94f, animationSpec = tween(200)) + fadeOut(tween(180))
+                        }
                     ) { backStackEntry ->
                         val mediaId = backStackEntry.arguments?.getLong("mediaId") ?: -1L
                         val filterName = backStackEntry.arguments?.getString("filter")
