@@ -5,30 +5,33 @@ import android.content.Context
 /**
  * Persists lightweight user preferences for the floating camera window.
  *
- * Launch mode intentionally defaults to Stealth Mode on each new floating session
- * to keep discreet quick-capture safe by default, while geometry and visibility
- * preferences are remembered across sessions.
+ * Defaults to the right edge in the lower-middle thumb zone so one-handed
+ * operation on large screens is immediately comfortable.
  */
 internal class FloatingCameraPrefs(context: Context) {
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     var dockSide: Int
-        get() = prefs.getInt(KEY_DOCK_SIDE, SIDE_LEFT).coerceIn(SIDE_LEFT, SIDE_RIGHT)
+        get() = prefs.getInt(KEY_DOCK_SIDE, SIDE_RIGHT).coerceIn(SIDE_LEFT, SIDE_RIGHT)
         set(value) = prefs.edit().putInt(KEY_DOCK_SIDE, value.coerceIn(SIDE_LEFT, SIDE_RIGHT)).apply()
 
     var dockYFraction: Float
-        get() = prefs.getFloat(KEY_DOCK_Y_FRACTION, DEFAULT_Y_FRACTION).coerceIn(0.08f, 0.88f)
-        set(value) = prefs.edit().putFloat(KEY_DOCK_Y_FRACTION, value.coerceIn(0.08f, 0.88f)).apply()
+        get() = prefs.getFloat(KEY_DOCK_Y_FRACTION, DEFAULT_Y_FRACTION).coerceIn(0.10f, 0.86f)
+        set(value) = prefs.edit().putFloat(KEY_DOCK_Y_FRACTION, value.coerceIn(0.10f, 0.86f)).apply()
 
     var isLargePanel: Boolean
         get() = prefs.getBoolean(KEY_LARGE_PANEL, false)
         set(value) = prefs.edit().putBoolean(KEY_LARGE_PANEL, value).apply()
 
+    var hasShownStealthHint: Boolean
+        get() = prefs.getBoolean(KEY_STEALTH_HINT_SHOWN, false)
+        set(value) = prefs.edit().putBoolean(KEY_STEALTH_HINT_SHOWN, value).apply()
+
     /**
      * Stealth expanded-panel opacity level:
      *  0 -> ultra-low (0.38f)
-     *  1 -> translucent (0.62f, default)
+     *  1 -> translucent (0.66f, default)
      *  2 -> clear (0.94f)
      */
     var stealthAlphaLevel: Int
@@ -38,7 +41,7 @@ internal class FloatingCameraPrefs(context: Context) {
     fun currentStealthAlpha(): Float = when (stealthAlphaLevel) {
         0 -> 0.38f
         2 -> 0.94f
-        else -> 0.62f
+        else -> 0.66f
     }
 
     fun currentStealthAlphaLabel(): String = when (stealthAlphaLevel) {
@@ -58,10 +61,11 @@ internal class FloatingCameraPrefs(context: Context) {
         const val SIDE_RIGHT = 1
 
         private const val PREFS_NAME = "velum_floating_prefs"
-        private const val KEY_DOCK_SIDE = "dock_side"
-        private const val KEY_DOCK_Y_FRACTION = "dock_y_fraction"
+        private const val KEY_DOCK_SIDE = "dock_side_v2"
+        private const val KEY_DOCK_Y_FRACTION = "dock_y_fraction_v2"
         private const val KEY_LARGE_PANEL = "large_panel"
+        private const val KEY_STEALTH_HINT_SHOWN = "stealth_hint_shown_v2"
         private const val KEY_STEALTH_ALPHA_LEVEL = "stealth_alpha_level"
-        private const val DEFAULT_Y_FRACTION = 0.42f
+        private const val DEFAULT_Y_FRACTION = 0.62f
     }
 }

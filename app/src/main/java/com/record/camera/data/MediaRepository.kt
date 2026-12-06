@@ -89,13 +89,15 @@ class MediaRepository(
 
     suspend fun exportItems(
         items: List<MediaItemEntity>,
-        deleteAfterExport: Boolean = false
+        deleteAfterExport: Boolean = false,
+        onProgress: (completed: Int, total: Int) -> Unit = { _, _ -> }
     ): ExportBatchResult = withContext(Dispatchers.IO) {
         var succeeded = 0
         var failed = 0
         val toDeleteIds = mutableListOf<Long>()
+        val total = items.size
 
-        for (item in items) {
+        items.forEachIndexed { index, item ->
             val result = MediaExporter.exportToSystemGallery(context, item)
             result.onSuccess { uri ->
                 succeeded++
@@ -108,6 +110,7 @@ class MediaRepository(
             }.onFailure {
                 failed++
             }
+            onProgress(index + 1, total)
         }
 
         if (toDeleteIds.isNotEmpty()) {

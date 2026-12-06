@@ -49,6 +49,7 @@ import androidx.lifecycle.LifecycleService
 import com.record.camera.MainActivity
 import com.record.camera.R
 import com.record.camera.VelumApplication
+import com.record.camera.ui.theme.VelumViewColors
 import com.record.camera.util.Formatters
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -105,13 +106,16 @@ class FloatingCameraService : LifecycleService() {
     // Expanded panel views
     private var panelView: LinearLayout? = null
     private var statusText: TextView? = null
-    private var stealthModeChip: TextView? = null
     private var previewView: PreviewView? = null
     private var previewSurface: Preview.SurfaceProvider? = null
     private var shutterFlashView: View? = null
     private var focusRingView: View? = null
     private var zoomChip: TextView? = null
+    private var optionsToggleChip: TextView? = null
+    private var optionsOverlay: LinearLayout? = null
+    private var stealthModeChip: TextView? = null
     private var alphaChip: TextView? = null
+    private var sizeChip: TextView? = null
     private var autoCaptureChip: TextView? = null
     private var actionLeftChip: TextView? = null
     private var shutterOuter: FrameLayout? = null
@@ -121,7 +125,8 @@ class FloatingCameraService : LifecycleService() {
     private var isStealthMode = true
     private var isLargePanel = false
     private var expanded = false
-    private var dockSide = FloatingCameraPrefs.SIDE_LEFT
+    private var isOptionsMenuOpen = false
+    private var dockSide = FloatingCameraPrefs.SIDE_RIGHT
 
     // Capture & lifecycle state
     private var isCapturingSingle = false
@@ -319,7 +324,12 @@ class FloatingCameraService : LifecycleService() {
         if (!expanded && isStealthMode) {
             // Brief arrival pulse + gentle haptic so user immediately sees where the stealth bar sits.
             haptics.arrival()
-            pulseStealthLine(COLOR_WHITE, peakAlpha = 0.92f, settleMs = 1100L)
+            val settleMs = if (!prefs.hasShownStealthHint) 1600L else 1100L
+            pulseStealthLine(COLOR_WHITE, peakAlpha = 0.95f, settleMs = settleMs)
+            if (!prefs.hasShownStealthHint) {
+                prefs.hasShownStealthHint = true
+                toast("右侧边缘条已就绪：向内滑展开 · 单击盲拍 · 长按连拍")
+            }
         }
     }
 
@@ -425,8 +435,10 @@ class FloatingCameraService : LifecycleService() {
         var downRawY = 0f
         var startY = 0
         var dragging = false
+        var expandedBySwipe = false
         var longPressTriggered = false
         var secondTapDetected = false
+        val swipeExpandPx = dp(24f)
 
         tab.setOnTouchListener { _, event ->
             val lp = layoutParams ?: return@setOnTouchListener false
@@ -437,6 +449,7 @@ class FloatingCameraService : LifecycleService() {
                     downRawY = event.rawY
                     startY = lp.y
                     dragging = false
+                    expandedBySwipe = false
                     longPressTriggered = false
 
                     // Cancel pending single-tap blind shot immediately on the 2nd tap's DOWN
@@ -449,7 +462,7 @@ class FloatingCameraService : LifecycleService() {
                     }
 
                     if (isStealthMode) {
-                        stealthLine?.animate()?.alpha(0.75f)?.setDuration(60)?.start()
+                        stealthLine?.animate()?.alpha(0.82f)?.setDuration(60)?.start()
                     } else {
                         standardCapsule?.animate()?.scaleX(0.94f)?.scaleY(0.94f)?.setDuration(60)?.start()
                     }
@@ -469,9 +482,23 @@ class FloatingCameraService : LifecycleService() {
                 }
 
                 MotionEvent.ACTION_MOVE -> {
-                    if (longPressTriggered) return@setOnTouchListener true
+                    if (longPressTriggered || expandedBySwipe) return@setOnTouchListener true
                     val dx = event.rawX - downRawX
                     val dy = event.rawY - downRawY
+
+                    // Inward horizontal swipe from edge immediately expands the floating camera!
+                    val isLeft = dockSide == FloatingCameraPrefs.SIDE_LEFT
+                    val pulledInward = if (isLeft) dx > swipeExpandPx else dx < -swipeExpandPx
+                    if (!dragging && pulledInward && abs(dx) > abs(dy) * 1.25f) {
+                        cancelTabLongPress()
+                        cancelPendingSingleTap()
+                        secondTapDetected = false
+                        expandedBySwipe = true
+                        restoreDockedTouchVisual()
+                        haptics.uiTap()
+                        expand()
+                        return@setOnTouchListener true
+                    }
 
                     if (!dragging && (abs(dy) > touchSlopPx || abs(dx) > touchSlopPx)) {
                         cancelTabLongPress()
@@ -495,6 +522,9 @@ class FloatingCameraService : LifecycleService() {
                     restoreDockedTouchVisual()
 
                     when {
+                        expandedBySwipe -> {
+                            expandedBySwipe = false
+                        }
                         dragging -> {
                             saveDockYFraction(lp)
                             scheduleIdleCameraRelease()
@@ -509,7 +539,7 @@ class FloatingCameraService : LifecycleService() {
                             expand()
                         }
                         isStealthMode -> {
-                            // Option A: wait briefly for a potential 2nd tap; otherwise blind capture.
+                            // Wait briefly for a potential 2nd tap; otherwise blind capture.
                             val singleTap = Runnable {
                                 pendingSingleTapRunnable = null
                                 performBlindSingleAction()
@@ -633,14 +663,14 @@ class FloatingCameraService : LifecycleService() {
             )
         }
 
-        // --- top bar (Close on far left, Mode & Dock on right to prevent mis-taps) ---
+        // --- Clean 3-slot top bar: Close | Status | Dock (generous touch targets) ---
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2f), 0, dp(2f), 0)
+            setPadding(dp(4f), dp(2f), dp(4f), 0)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(40f)
+                dp(42f)
             )
         }
 
@@ -651,7 +681,8 @@ class FloatingCameraService : LifecycleService() {
         topBar.addView(closeBtn)
 
         val status = TextView(this).apply {
-            textSize = 11f
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(COLOR_TEXT)
             gravity = Gravity.CENTER
             maxLines = 1
@@ -661,25 +692,6 @@ class FloatingCameraService : LifecycleService() {
         topBar.addView(status)
         statusText = status
 
-        val stealthToggle = TextView(this).apply {
-            textSize = 10.5f
-            gravity = Gravity.CENTER
-            typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(8f), dp(4f), dp(8f), dp(4f))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginEnd = dp(2f)
-            }
-            setOnClickListener {
-                haptics.uiTap()
-                toggleStealthMode(fromNotification = false)
-            }
-        }
-        topBar.addView(stealthToggle)
-        stealthModeChip = stealthToggle
-
         val dockBtn = topIconButton(R.drawable.ic_float_dock, "贴边收起") {
             haptics.uiTap()
             dock()
@@ -688,22 +700,22 @@ class FloatingCameraService : LifecycleService() {
 
         attachPanelDrag(topBar, allowTapToFocus = false)
 
-        // --- preview container ----------------------------------------------
+        // --- Uncluttered preview container ----------------------------------
         val previewWrapper = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 0,
                 1f
-            ).apply { setMargins(dp(8f), 0, dp(8f), 0) }
+            ).apply { setMargins(dp(8f), dp(2f), dp(8f), dp(2f)) }
             clipToOutline = true
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
-                    outline.setRoundRect(0, 0, view.width, view.height, dp(14f).toFloat())
+                    outline.setRoundRect(0, 0, view.width, view.height, dp(16f).toFloat())
                 }
             }
             background = GradientDrawable().apply {
                 setColor(Color.BLACK)
-                cornerRadius = dp(14f).toFloat()
+                cornerRadius = dp(16f).toFloat()
             }
         }
 
@@ -745,21 +757,21 @@ class FloatingCameraService : LifecycleService() {
         previewWrapper.addView(focusRing)
         focusRingView = focusRing
 
-        // Corner micro-controls inside preview
+        // Only 2 clean bottom-corner pills inside preview (right in the thumb zone above shutter)
         val zoom = TextView(this).apply {
-            textSize = 10.5f
+            textSize = 11.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(COLOR_WHITE)
             text = "1.0x"
             gravity = Gravity.CENTER
-            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+            setPadding(dp(11f), dp(6f), dp(11f), dp(6f))
             background = overlayCornerPillDrawable()
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.START
+                Gravity.BOTTOM or Gravity.START
             ).apply {
-                setMargins(dp(6f), dp(6f), 0, 0)
+                setMargins(dp(8f), 0, 0, dp(8f))
             }
             setOnClickListener {
                 haptics.uiTap()
@@ -770,97 +782,122 @@ class FloatingCameraService : LifecycleService() {
         previewWrapper.addView(zoom)
         zoomChip = zoom
 
-        val opacityChip = TextView(this).apply {
-            textSize = 10.5f
+        val optionsBtn = TextView(this).apply {
+            textSize = 11.5f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(COLOR_TEXT)
+            text = "选项"
             gravity = Gravity.CENTER
-            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
+            setPadding(dp(11f), dp(6f), dp(11f), dp(6f))
             background = overlayCornerPillDrawable()
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.END
+                Gravity.BOTTOM or Gravity.END
             ).apply {
-                setMargins(0, dp(6f), dp(6f), 0)
+                setMargins(0, 0, dp(8f), dp(8f))
             }
             setOnClickListener {
                 haptics.uiTap()
-                prefs.cycleStealthAlpha()
-                applyPanelVisualStyle()
+                setOptionsMenuOpen(!isOptionsMenuOpen)
                 resetAutoHide()
             }
         }
-        previewWrapper.addView(opacityChip)
-        alphaChip = opacityChip
+        previewWrapper.addView(optionsBtn)
+        optionsToggleChip = optionsBtn
 
-        val openAppBtn = cornerIconButton(
-            iconRes = R.drawable.ic_float_open_app,
-            description = "打开完整相机",
-            gravity = Gravity.BOTTOM or Gravity.START
-        ) {
-            haptics.uiTap()
-            openMainApp()
-        }
-        previewWrapper.addView(openAppBtn)
-
-        val autoPill = TextView(this).apply {
-            textSize = 10.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(COLOR_AMBER)
-            gravity = Gravity.CENTER
-            setPadding(dp(9f), dp(4f), dp(9f), dp(4f))
-            background = overlayCornerPillDrawable()
+        // Expandable translucent quick-options overlay inside preview (opens right above bottom pills)
+        val menuOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            isClickable = true
+            setPadding(dp(10f), dp(10f), dp(10f), dp(6f))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(14f).toFloat()
+                setColor(0xEB101016.toInt())
+                setStroke(dp(1f).coerceAtLeast(1), COLOR_CARD_STROKE)
+            }
             layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                Gravity.BOTTOM
             ).apply {
-                setMargins(0, 0, 0, dp(6f))
-            }
-            setOnClickListener {
-                startAutoCaptureFromOverlay()
+                setMargins(dp(8f), dp(8f), dp(8f), dp(42f))
             }
         }
-        previewWrapper.addView(autoPill)
-        autoCaptureChip = autoPill
 
-        val resizeBtn = cornerIconButton(
-            iconRes = R.drawable.ic_float_resize,
-            description = "切换窗口大小",
-            gravity = Gravity.BOTTOM or Gravity.END
-        ) {
+        val stealthOption = buildOverlayMenuItem("隐蔽模式") {
+            haptics.uiTap()
+            toggleStealthMode(fromNotification = false)
+            resetAutoHide()
+        }
+        stealthModeChip = stealthOption
+        menuOverlay.addView(stealthOption)
+
+        val opacityOption = buildOverlayMenuItem("透明度：半透") {
+            haptics.uiTap()
+            prefs.cycleStealthAlpha()
+            applyPanelVisualStyle()
+            resetAutoHide()
+        }
+        alphaChip = opacityOption
+        menuOverlay.addView(opacityOption)
+
+        val sizeOption = buildOverlayMenuItem("窗口尺寸：紧凑") {
             haptics.uiTap()
             togglePanelSize()
+            applyPanelVisualStyle()
         }
-        previewWrapper.addView(resizeBtn)
+        sizeChip = sizeOption
+        menuOverlay.addView(sizeOption)
+
+        val autoOption = buildOverlayMenuItem("自动盲拍") {
+            setOptionsMenuOpen(false)
+            startAutoCaptureFromOverlay()
+        }
+        autoCaptureChip = autoOption
+        menuOverlay.addView(autoOption)
+
+        val openAppOption = buildOverlayMenuItem("打开主界面") {
+            haptics.uiTap()
+            setOptionsMenuOpen(false)
+            openMainApp()
+        }
+        menuOverlay.addView(openAppOption)
+
+        previewWrapper.addView(menuOverlay)
+        optionsOverlay = menuOverlay
 
         attachPanelDrag(previewWrapper, allowTapToFocus = true)
 
-        // --- bottom controls ------------------------------------------------
+        // --- Ergonomic bottom controls (larger touch targets + draggable) ---
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12f), dp(2f), dp(12f), dp(6f))
+            setPadding(dp(12f), dp(4f), dp(12f), dp(10f))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(62f)
+                dp(74f)
             )
         }
+        attachPanelDrag(controls, allowTapToFocus = false)
 
         val leftChip = TextView(this).apply {
-            textSize = 11f
+            textSize = 12f
             gravity = Gravity.CENTER
             typeface = Typeface.DEFAULT_BOLD
             text = "照片"
             isClickable = true
-            setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+            setPadding(dp(13f), dp(10f), dp(13f), dp(10f))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
             setOnClickListener {
                 haptics.uiTap()
+                setOptionsMenuOpen(false)
                 onBottomLeftChipTap()
                 resetAutoHide()
             }
@@ -868,14 +905,14 @@ class FloatingCameraService : LifecycleService() {
         actionLeftChip = leftChip
 
         val outer = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(54f), dp(54f)).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(60f), dp(60f)).apply {
                 marginStart = dp(6f)
                 marginEnd = dp(6f)
             }
             background = ringDrawable(COLOR_WHITE)
         }
         val inner = View(this).apply {
-            layoutParams = FrameLayout.LayoutParams(dp(38f), dp(38f), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(dp(44f), dp(44f), Gravity.CENTER)
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(COLOR_WHITE)
@@ -890,11 +927,12 @@ class FloatingCameraService : LifecycleService() {
             setImageResource(R.drawable.ic_float_flip)
             setColorFilter(COLOR_TEXT)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(8f), dp(8f), dp(8f), dp(8f))
-            layoutParams = LinearLayout.LayoutParams(dp(40f), dp(40f))
+            setPadding(dp(11f), dp(11f), dp(11f), dp(11f))
+            layoutParams = LinearLayout.LayoutParams(dp(46f), dp(46f))
             contentDescription = "切换摄像头"
             setOnClickListener {
                 haptics.uiTap()
+                setOptionsMenuOpen(false)
                 switchLens()
                 resetAutoHide()
             }
@@ -912,34 +950,48 @@ class FloatingCameraService : LifecycleService() {
         return card
     }
 
+    private fun buildOverlayMenuItem(label: String, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 11.5f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(COLOR_TEXT)
+            gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(10f).toFloat()
+                setColor(0x18FFFFFF)
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(5f)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun setOptionsMenuOpen(open: Boolean) {
+        isOptionsMenuOpen = open
+        optionsOverlay?.visibility = if (open) View.VISIBLE else View.GONE
+        optionsToggleChip?.apply {
+            text = if (open) "收起" else "选项"
+            setTextColor(if (open) COLOR_AMBER else COLOR_TEXT)
+        }
+    }
+
     private fun topIconButton(iconRes: Int, description: String, onClick: () -> Unit): ImageView {
         return ImageView(this).apply {
             setImageResource(iconRes)
             setColorFilter(COLOR_TEXT_DIM)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             contentDescription = description
-            setPadding(dp(9f), dp(9f), dp(9f), dp(9f))
-            layoutParams = LinearLayout.LayoutParams(dp(38f), dp(40f))
-            setOnClickListener { onClick() }
-        }
-    }
-
-    private fun cornerIconButton(
-        iconRes: Int,
-        description: String,
-        gravity: Int,
-        onClick: () -> Unit
-    ): ImageView {
-        return ImageView(this).apply {
-            setImageResource(iconRes)
-            setColorFilter(COLOR_TEXT)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            contentDescription = description
-            setPadding(dp(6f), dp(6f), dp(6f), dp(6f))
-            background = overlayCornerPillDrawable()
-            layoutParams = FrameLayout.LayoutParams(dp(28f), dp(28f), gravity).apply {
-                setMargins(dp(6f), dp(6f), dp(6f), dp(6f))
-            }
+            setPadding(dp(10f), dp(10f), dp(10f), dp(10f))
+            layoutParams = LinearLayout.LayoutParams(dp(40f), dp(42f))
             setOnClickListener { onClick() }
         }
     }
@@ -950,7 +1002,7 @@ class FloatingCameraService : LifecycleService() {
         card.alpha = targetAlpha
         card.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(18f).toFloat()
+            cornerRadius = dp(20f).toFloat()
             setColor(if (isStealthMode) COLOR_STEALTH_CARD_BG else COLOR_CARD_BG)
             setStroke(
                 dp(1f).coerceAtLeast(1),
@@ -959,18 +1011,24 @@ class FloatingCameraService : LifecycleService() {
         }
 
         stealthModeChip?.let { chip ->
-            chip.text = if (isStealthMode) "隐蔽" else "标准"
-            chip.background = pillDrawable(if (isStealthMode) COLOR_STEALTH_CHIP_BG else COLOR_STANDARD_CHIP_BG)
-            chip.setTextColor(if (isStealthMode) COLOR_TEXT_DIM else COLOR_AMBER)
+            chip.text = if (isStealthMode) "模式：隐蔽（点此切标准）" else "模式：标准（点此切隐蔽）"
+            chip.setTextColor(if (isStealthMode) COLOR_TEXT else COLOR_AMBER)
         }
 
         alphaChip?.let { chip ->
             chip.visibility = if (isStealthMode) View.VISIBLE else View.GONE
-            chip.text = prefs.currentStealthAlphaLabel()
+            chip.text = "透明度：${prefs.currentStealthAlphaLabel()}"
+        }
+
+        sizeChip?.let { chip ->
+            chip.text = if (isLargePanel) "窗口尺寸：大窗" else "窗口尺寸：标准"
         }
 
         val autoCfg = app.appSettings.state.value
-        autoCaptureChip?.text = "自动 ${autoCfg.autoIntervalSec}s×${autoCfg.autoShotsPerRound}"
+        autoCaptureChip?.apply {
+            text = "启动盲拍 (${autoCfg.autoIntervalSec}s × ${autoCfg.autoShotsPerRound}张)"
+            setTextColor(COLOR_AMBER)
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -1032,7 +1090,11 @@ class FloatingCameraService : LifecycleService() {
                     if (moved) {
                         onPanelDragReleased(lp)
                     } else if (allowTapToFocus) {
-                        focusAt(event.x, event.y)
+                        if (isOptionsMenuOpen) {
+                            setOptionsMenuOpen(false)
+                        } else {
+                            focusAt(event.x, event.y)
+                        }
                     }
                     resetAutoHide()
                     true
@@ -1077,14 +1139,16 @@ class FloatingCameraService : LifecycleService() {
                 dock()
             }
             else -> {
-                // Stay expanded and snap smoothly to nearest side edge.
+                // Keep free user placement inside safe area; only gently clamp if partially off-edge.
                 applyPanelVisualStyle()
                 val centerX = lp.x + panelWidthPx / 2
-                val snapLeft = centerX < (safe.left + safe.right) / 2
-                dockSide = if (snapLeft) FloatingCameraPrefs.SIDE_LEFT else FloatingCameraPrefs.SIDE_RIGHT
+                val nearLeft = centerX < (safe.left + safe.right) / 2
+                dockSide = if (nearLeft) FloatingCameraPrefs.SIDE_LEFT else FloatingCameraPrefs.SIDE_RIGHT
                 prefs.dockSide = dockSide
-                val targetX = if (snapLeft) safe.left else (safe.right - panelWidthPx).coerceAtLeast(safe.left)
-                animateWindowX(lp, targetX)
+                val clampedX = lp.x.coerceIn(safe.left, (safe.right - panelWidthPx).coerceAtLeast(safe.left))
+                if (clampedX != lp.x) {
+                    animateWindowX(lp, clampedX)
+                }
                 saveExpandedYFraction(lp)
             }
         }
@@ -1548,6 +1612,7 @@ class FloatingCameraService : LifecycleService() {
 
         snapAnimator?.cancel()
         expanded = false
+        setOptionsMenuOpen(false)
         handler.removeCallbacks(autoHideRunnable)
         if (isBursting) stopBurst(silent = isStealthMode)
 
@@ -1760,7 +1825,7 @@ class FloatingCameraService : LifecycleService() {
 
         val video = state.captureMode == CaptureMode.VIDEO
         val recording = isRecordingActive(state)
-        val size = if (recording) dp(24f) else dp(38f)
+        val size = if (recording) dp(26f) else dp(44f)
         val color = when {
             recording -> COLOR_CRIMSON
             isBursting -> COLOR_AMBER
@@ -1828,7 +1893,7 @@ class FloatingCameraService : LifecycleService() {
 
         val text = when {
             state.isRecording -> "单击边缘条结束录制，长按暂停/继续"
-            isStealthMode -> "边缘细条：单击盲拍 · 双击展开 · 长按连拍"
+            isStealthMode -> "边缘细条：向内滑展开 · 单击盲拍 · 长按连拍"
             expanded -> "拖动预览区移位，甩出屏幕边缘贴边收起"
             else -> "点击屏幕边缘胶囊展开取景窗口"
         }
@@ -1936,7 +2001,10 @@ class FloatingCameraService : LifecycleService() {
         shutterFlashView = null
         focusRingView = null
         zoomChip = null
+        optionsToggleChip = null
+        optionsOverlay = null
         alphaChip = null
+        sizeChip = null
         autoCaptureChip = null
         actionLeftChip = null
         shutterOuter = null
@@ -1946,6 +2014,7 @@ class FloatingCameraService : LifecycleService() {
         capsuleRecordDot = null
         tabView = null
         panelView = null
+        isOptionsMenuOpen = false
 
         rootView?.let { runCatching { windowManager.removeView(it) } }
         rootView = null
@@ -2068,17 +2137,17 @@ class FloatingCameraService : LifecycleService() {
         private const val IDLE_CAMERA_RELEASE_MS = 180_000L
         private const val FLICK_DOCK_RATIO = 0.32f
 
-        private const val PANEL_COMPACT_W_DP = 196f
-        private const val PANEL_COMPACT_H_DP = 336f
-        private const val PANEL_LARGE_W_DP = 244f
-        private const val PANEL_LARGE_H_DP = 420f
+        private const val PANEL_COMPACT_W_DP = 212f
+        private const val PANEL_COMPACT_H_DP = 358f
+        private const val PANEL_LARGE_W_DP = 258f
+        private const val PANEL_LARGE_H_DP = 442f
 
-        private const val STEALTH_TAB_W_DP = 26f
-        private const val STEALTH_TAB_H_DP = 96f
-        private const val STEALTH_LINE_W_DP = 4f
-        private const val STEALTH_LINE_H_DP = 56f
-        private const val STEALTH_LINE_IDLE_ALPHA = 0.40f
-        private const val STEALTH_LINE_RECORD_ALPHA = 0.72f
+        private const val STEALTH_TAB_W_DP = 32f
+        private const val STEALTH_TAB_H_DP = 112f
+        private const val STEALTH_LINE_W_DP = 4.5f
+        private const val STEALTH_LINE_H_DP = 68f
+        private const val STEALTH_LINE_IDLE_ALPHA = 0.45f
+        private const val STEALTH_LINE_RECORD_ALPHA = 0.78f
 
         private const val STANDARD_TAB_W_DP = 42f
         private const val STANDARD_TAB_H_DP = 76f
@@ -2088,20 +2157,19 @@ class FloatingCameraService : LifecycleService() {
         private const val CHANNEL_ID = "velum_floating_channel"
         private const val NOTIFICATION_ID = 1002
 
-        private val COLOR_CARD_BG = 0xF2101016.toInt()
+        private val COLOR_CARD_BG = VelumViewColors.DARK_CARD_BG
         private val COLOR_STEALTH_CARD_BG = 0xD909090D.toInt()
-        private val COLOR_CARD_STROKE = 0x26FFFFFF
+        private val COLOR_CARD_STROKE = VelumViewColors.DARK_STROKE
         private val COLOR_STEALTH_STROKE = 0x1AFFFFFF
-        private val COLOR_OVERLAY_PILL = 0x8009090B.toInt()
+        private val COLOR_OVERLAY_PILL = 0x8A09090B.toInt()
         private val COLOR_STEALTH_CHIP_BG = 0x33FFFFFF
-        private val COLOR_STANDARD_CHIP_BG = 0x29F59E0B
         private val COLOR_PAUSE_BG = 0x3DFFFFFF
-        private val COLOR_TEXT = 0xFFF4F4F5.toInt()
-        private val COLOR_TEXT_DIM = 0xB3FFFFFF.toInt()
-        private val COLOR_AMBER = 0xFFF59E0B.toInt()
-        private val COLOR_CRIMSON = 0xFFEF4444.toInt()
-        private val COLOR_OBSIDIAN = 0xFF09090B.toInt()
-        private val COLOR_WHITE = 0xFFFFFFFF.toInt()
+        private val COLOR_TEXT = VelumViewColors.DARK_TEXT
+        private val COLOR_TEXT_DIM = VelumViewColors.DARK_TEXT_DIM
+        private val COLOR_AMBER = VelumViewColors.AMBER
+        private val COLOR_CRIMSON = VelumViewColors.CRIMSON
+        private val COLOR_OBSIDIAN = VelumViewColors.OBSIDIAN
+        private val COLOR_WHITE = VelumViewColors.WHITE
 
         @Volatile
         var isRunning: Boolean = false
