@@ -428,6 +428,9 @@ class CameraSessionManager(
                 autoNextShotInSec = 0
             )
         }
+        if (!wasBound && (isBoundToOverlay || isBoundToRecordingService)) {
+            return
+        }
         if (!wasBound && activeCamera == null) {
             if (triggerHandback) {
                 _state.update { it.copy(handbackTrigger = it.handbackTrigger + 1) }
@@ -501,6 +504,9 @@ class CameraSessionManager(
     fun unbindOverlay(triggerHandback: Boolean = true) {
         val wasBound = isBoundToOverlay
         isBoundToOverlay = false
+        if (!wasBound && (isBoundToAutoCaptureService || isBoundToRecordingService)) {
+            return
+        }
         if (!wasBound && activeCamera == null) {
             if (triggerHandback) {
                 _state.update { it.copy(handbackTrigger = it.handbackTrigger + 1) }

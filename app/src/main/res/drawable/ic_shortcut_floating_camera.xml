@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <!-- Dark circular backdrop matching Velum launcher identity -->
+    <path
+        android:fillColor="#0E0E12"
+        android:pathData="M24,2 A22,22 0 1,1 23.99,2 Z" />
+    <!-- Outer screen frame (Picture-in-Picture / Floating Window) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M15,16 L33,16 Q35,16 35,18 L35,30 Q35,32 33,32 L15,32 Q13,32 13,30 L13,18 Q13,16 15,16 Z"
+        android:strokeWidth="2.2"
+        android:strokeColor="#F4F4F5" />
+    <!-- Floating camera card inset -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M24,23.5 L31.5,23.5 Q32.5,23.5 32.5,24.5 L32.5,28.5 Q32.5,29.5 31.5,29.5 L24,29.5 Q23,29.5 23,28.5 L23,24.5 Q23,23.5 24,23.5 Z" />
+</vector>
