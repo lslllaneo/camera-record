@@ -54,6 +54,16 @@
             android:taskAffinity=""
             android:theme="@style/Theme.Velum.Transparent" />
 
+        <activity
+            android:name=".TileMenuActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Velum.TileMenu" />
+
         <service
             android:name=".camera.CameraRecordingService"
             android:exported="false"
