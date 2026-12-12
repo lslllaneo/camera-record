@@ -27,7 +27,10 @@ import androidx.compose.material.icons.rounded.Brightness6
 import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Button
@@ -56,7 +59,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.record.camera.data.AppSettingsState
+import com.record.camera.data.PhotoQualityOption
 import com.record.camera.data.ThemeMode
+import com.record.camera.data.VideoBitrateOption
+import com.record.camera.data.VideoQualityOption
 import com.record.camera.ui.components.VelumSegmentedControl
 import com.record.camera.ui.components.velumSwitchColors
 import com.record.camera.ui.theme.VelumRadius
@@ -312,12 +318,15 @@ internal fun AutoCaptureConfigSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun CameraSettingsSheet(
     settings: AppSettingsState,
     onDismiss: () -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
+    onPhotoQualityChange: (PhotoQualityOption) -> Unit,
+    onVideoQualityChange: (VideoQualityOption) -> Unit,
+    onVideoBitrateChange: (VideoBitrateOption) -> Unit,
     onFlashAllowedChange: (Boolean) -> Unit,
     onHapticsEnabledChange: (Boolean) -> Unit,
     onVolumeKeyShutterChange: (Boolean) -> Unit,
@@ -401,7 +410,138 @@ internal fun CameraSettingsSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Section 2: Capture & Privacy
+            // Section 2: Capture Quality & Bitrate
+            SettingsSectionLabel(text = "画质与码率")
+            Surface(
+                shape = RoundedCornerShape(VelumRadius.Card),
+                color = extra.cardElevated,
+                border = BorderStroke(0.5.dp, extra.borderSubtle),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    // Photo Quality
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PhotoCamera,
+                            contentDescription = null,
+                            tint = extra.accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "照片画质",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurface,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = settings.photoQuality.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    VelumSegmentedControl(
+                        options = PhotoQualityOption.entries.map { it to it.label },
+                        selected = settings.photoQuality,
+                        onSelect = onPhotoQualityChange
+                    )
+
+                    HorizontalDivider(
+                        color = extra.borderSubtle,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+
+                    // Video Resolution
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.HighQuality,
+                            contentDescription = null,
+                            tint = extra.accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "视频分辨率",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurface,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = "MP4 封装 · 不支持 4K 的镜头将自动回退至 1080p",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    VelumSegmentedControl(
+                        options = VideoQualityOption.entries.map { it to it.label },
+                        selected = settings.videoQuality,
+                        onSelect = onVideoQualityChange
+                    )
+
+                    HorizontalDivider(
+                        color = extra.borderSubtle,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+
+                    // Video Bitrate
+                    val bitrateHint = settings.videoBitrate.approxMbPerMin?.let { mb ->
+                        "目标码率 ${settings.videoBitrate.label}bps · 约 $mb MB/分钟"
+                    } ?: "跟随设备默认码率（1080p 通常约 20 Mbps / 150 MB/分钟）"
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Speed,
+                            contentDescription = null,
+                            tint = extra.accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "视频码率",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurface,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = bitrateHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        VideoBitrateOption.entries.forEach { option ->
+                            OptionChip(
+                                label = option.label,
+                                selected = settings.videoBitrate == option,
+                                onClick = { onVideoBitrateChange(option) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // Section 3: Capture & Privacy
             SettingsSectionLabel(text = "拍摄与隐私")
             Surface(
                 shape = RoundedCornerShape(VelumRadius.Card),

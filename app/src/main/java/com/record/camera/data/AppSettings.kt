@@ -22,6 +22,80 @@ enum class ThemeMode(val label: String) {
     }
 }
 
+enum class PhotoQualityOption(
+    val label: String,
+    val jpegQuality: Int,
+    val maximizeQuality: Boolean,
+    val description: String
+) {
+    STANDARD(
+        label = "标准",
+        jpegQuality = 85,
+        maximizeQuality = false,
+        description = "JPEG 质量 85 · 体积更小，适合连拍与盲拍"
+    ),
+    HIGH(
+        label = "高清",
+        jpegQuality = 95,
+        maximizeQuality = false,
+        description = "JPEG 质量 95 · 兼顾画质与快门响应（默认）"
+    ),
+    MAX(
+        label = "极致",
+        jpegQuality = 100,
+        maximizeQuality = true,
+        description = "JPEG 质量 100 · 画质优先，快门略慢"
+    );
+
+    companion object {
+        fun fromStored(name: String?): PhotoQualityOption =
+            entries.firstOrNull { it.name == name } ?: HIGH
+    }
+}
+
+enum class VideoQualityOption(
+    val label: String,
+    val shortLabel: String
+) {
+    HD(label = "720p", shortLabel = "720P"),
+    FHD(label = "1080p", shortLabel = "1080P"),
+    UHD(label = "4K", shortLabel = "4K");
+
+    fun next(): VideoQualityOption {
+        val list = entries
+        return list[(ordinal + 1) % list.size]
+    }
+
+    companion object {
+        fun fromStored(name: String?): VideoQualityOption =
+            entries.firstOrNull { it.name == name } ?: FHD
+    }
+}
+
+enum class VideoBitrateOption(
+    val label: String,
+    val shortLabel: String,
+    val bitrateBps: Int,
+    val approxMbPerMin: Int?
+) {
+    AUTO(label = "自动", shortLabel = "自动", bitrateBps = 0, approxMbPerMin = null),
+    MBPS_4(label = "4M", shortLabel = "4M", bitrateBps = 4_000_000, approxMbPerMin = 30),
+    MBPS_8(label = "8M", shortLabel = "8M", bitrateBps = 8_000_000, approxMbPerMin = 60),
+    MBPS_12(label = "12M", shortLabel = "12M", bitrateBps = 12_000_000, approxMbPerMin = 90),
+    MBPS_20(label = "20M", shortLabel = "20M", bitrateBps = 20_000_000, approxMbPerMin = 150),
+    MBPS_35(label = "35M", shortLabel = "35M", bitrateBps = 35_000_000, approxMbPerMin = 263);
+
+    fun next(): VideoBitrateOption {
+        val list = entries
+        return list[(ordinal + 1) % list.size]
+    }
+
+    companion object {
+        fun fromStored(name: String?): VideoBitrateOption =
+            entries.firstOrNull { it.name == name } ?: AUTO
+    }
+}
+
 data class AppSettingsState(
     /** Appearance preference for Gallery, Sheets, and Quick Tile panel. */
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -31,6 +105,11 @@ data class AppSettingsState(
     val hapticsEnabled: Boolean = false,
     /** Allow hardware volume keys to trigger shutter / recording while on Camera screen. */
     val volumeKeyShutter: Boolean = true,
+
+    // Photo & video capture quality / bitrate settings
+    val photoQuality: PhotoQualityOption = PhotoQualityOption.HIGH,
+    val videoQuality: VideoQualityOption = VideoQualityOption.FHD,
+    val videoBitrate: VideoBitrateOption = VideoBitrateOption.AUTO,
 
     // Auto-capture (background interval blind capture) defaults
     val autoIntervalSec: Int = 5,
@@ -52,6 +131,9 @@ class AppSettings(context: Context) {
         flashAllowed = prefs.getBoolean(KEY_FLASH_ALLOWED, false),
         hapticsEnabled = prefs.getBoolean(KEY_HAPTICS_ENABLED, false),
         volumeKeyShutter = prefs.getBoolean(KEY_VOLUME_KEY_SHUTTER, true),
+        photoQuality = PhotoQualityOption.fromStored(prefs.getString(KEY_PHOTO_QUALITY, PhotoQualityOption.HIGH.name)),
+        videoQuality = VideoQualityOption.fromStored(prefs.getString(KEY_VIDEO_QUALITY, VideoQualityOption.FHD.name)),
+        videoBitrate = VideoBitrateOption.fromStored(prefs.getString(KEY_VIDEO_BITRATE, VideoBitrateOption.AUTO.name)),
         autoIntervalSec = prefs.getInt(KEY_AUTO_INTERVAL_SEC, 5).coerceIn(2, 300),
         autoShotsPerRound = prefs.getInt(KEY_AUTO_SHOTS_PER_ROUND, 2).coerceIn(1, 10),
         autoMaxShots = prefs.getInt(KEY_AUTO_MAX_SHOTS, 60).coerceAtLeast(0),
@@ -76,6 +158,21 @@ class AppSettings(context: Context) {
     fun setVolumeKeyShutter(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_VOLUME_KEY_SHUTTER, enabled).apply()
         _state.value = _state.value.copy(volumeKeyShutter = enabled)
+    }
+
+    fun setPhotoQuality(quality: PhotoQualityOption) {
+        prefs.edit().putString(KEY_PHOTO_QUALITY, quality.name).apply()
+        _state.value = _state.value.copy(photoQuality = quality)
+    }
+
+    fun setVideoQuality(quality: VideoQualityOption) {
+        prefs.edit().putString(KEY_VIDEO_QUALITY, quality.name).apply()
+        _state.value = _state.value.copy(videoQuality = quality)
+    }
+
+    fun setVideoBitrate(bitrate: VideoBitrateOption) {
+        prefs.edit().putString(KEY_VIDEO_BITRATE, bitrate.name).apply()
+        _state.value = _state.value.copy(videoBitrate = bitrate)
     }
 
     fun updateAutoCaptureConfig(
@@ -107,6 +204,9 @@ class AppSettings(context: Context) {
         private const val KEY_FLASH_ALLOWED = "flash_allowed"
         private const val KEY_HAPTICS_ENABLED = "haptics_enabled"
         private const val KEY_VOLUME_KEY_SHUTTER = "volume_key_shutter"
+        private const val KEY_PHOTO_QUALITY = "photo_quality"
+        private const val KEY_VIDEO_QUALITY = "video_quality"
+        private const val KEY_VIDEO_BITRATE = "video_bitrate"
         private const val KEY_AUTO_INTERVAL_SEC = "auto_interval_sec"
         private const val KEY_AUTO_SHOTS_PER_ROUND = "auto_shots_per_round"
         private const val KEY_AUTO_MAX_SHOTS = "auto_max_shots"

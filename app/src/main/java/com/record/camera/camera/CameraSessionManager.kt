@@ -27,6 +27,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.record.camera.data.AppSettings
 import com.record.camera.data.MediaRepository
+import com.record.camera.data.VideoQualityOption
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -568,7 +569,8 @@ class CameraSessionManager(
             runCatching {
                 val cameraProvider = cameraProviderFuture.get()
                 val st = _state.value
-                val allowFlash = !forceFlashOff && appSettings.state.value.flashAllowed
+                val cfg = appSettings.state.value
+                val allowFlash = !forceFlashOff && cfg.flashAllowed
                 val selector = CameraSelector.Builder()
                     .requireLensFacing(st.lensFacing)
                     .build()
@@ -588,8 +590,16 @@ class CameraSessionManager(
                     .also { it.surfaceProvider = if (attachPreview) currentSurfaceProvider else null }
 
                 val imgCapture = if (includeImageCapture) {
+                    val photoQuality = cfg.photoQuality
                     ImageCapture.Builder()
-                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                        .setCaptureMode(
+                            if (photoQuality.maximizeQuality) {
+                                ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
+                            } else {
+                                ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
+                            }
+                        )
+                        .setJpegQuality(photoQuality.jpegQuality)
                         .setResolutionSelector(resolutionSelector)
                         .setFlashMode(if (allowFlash) st.flashMode else ImageCapture.FLASH_MODE_OFF)
                         .build()
@@ -597,30 +607,59 @@ class CameraSessionManager(
                     null
                 }
 
-                val vidCapture = if (includeVideoCapture) {
-                    val recorder = Recorder.Builder()
+                fun buildVideoCapture(qualityOption: VideoQualityOption): VideoCapture<Recorder> {
+                    val qualityOrder = when (qualityOption) {
+                        VideoQualityOption.UHD -> listOf(Quality.UHD, Quality.FHD, Quality.HD, Quality.SD)
+                        VideoQualityOption.FHD -> listOf(Quality.FHD, Quality.HD, Quality.SD)
+                        VideoQualityOption.HD -> listOf(Quality.HD, Quality.SD, Quality.FHD)
+                    }
+                    val recorderBuilder = Recorder.Builder()
                         .setQualitySelector(
                             QualitySelector.fromOrderedList(
-                                listOf(Quality.FHD, Quality.HD, Quality.SD),
+                                qualityOrder,
                                 FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)
                             )
                         )
-                        .build()
-                    VideoCapture.withOutput(recorder)
+                    if (cfg.videoBitrate.bitrateBps > 0) {
+                        recorderBuilder.setTargetVideoEncodingBitRate(cfg.videoBitrate.bitrateBps)
+                    }
+                    return VideoCapture.withOutput(recorderBuilder.build())
+                }
+
+                var vidCapture = if (includeVideoCapture) {
+                    buildVideoCapture(cfg.videoQuality)
                 } else {
                     null
                 }
 
-                val useCases = mutableListOf<androidx.camera.core.UseCase>(preview)
-                vidCapture?.let { useCases.add(it) }
-                imgCapture?.let { useCases.add(it) }
-
                 cameraProvider.unbindAll()
-                val boundCamera = cameraProvider.bindToLifecycle(
-                    owner,
-                    selector,
-                    *useCases.toTypedArray()
-                )
+                val boundCamera = try {
+                    val useCases = mutableListOf<androidx.camera.core.UseCase>(preview)
+                    vidCapture?.let { useCases.add(it) }
+                    imgCapture?.let { useCases.add(it) }
+                    cameraProvider.bindToLifecycle(
+                        owner,
+                        selector,
+                        *useCases.toTypedArray()
+                    )
+                } catch (e: IllegalArgumentException) {
+                    // Some lenses cannot combine 4K VideoCapture with Preview + ImageCapture simultaneously;
+                    // gracefully step down to 1080p instead of failing camera initialization.
+                    if (includeVideoCapture && cfg.videoQuality == VideoQualityOption.UHD) {
+                        Log.w(TAG, "4K combination unsupported on current lens, falling back to 1080p", e)
+                        vidCapture = buildVideoCapture(VideoQualityOption.FHD)
+                        val fallbackUseCases = mutableListOf<androidx.camera.core.UseCase>(preview, vidCapture)
+                        imgCapture?.let { fallbackUseCases.add(it) }
+                        cameraProvider.unbindAll()
+                        cameraProvider.bindToLifecycle(
+                            owner,
+                            selector,
+                            *fallbackUseCases.toTypedArray()
+                        )
+                    } else {
+                        throw e
+                    }
+                }
 
                 activeCamera = boundCamera
                 activePreview = preview
