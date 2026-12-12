@@ -238,16 +238,20 @@ fun ViewerScreen(
             val item = visibleItems.getOrNull(page) ?: return@HorizontalPager
             val isCurrentPage = page == pagerState.currentPage
             if (item.mediaType == MediaType.VIDEO) {
-                ModernVideoPlayer(
-                    filePath = item.filePath,
-                    isActive = isCurrentPage,
-                    chromeVisible = showChrome,
-                    isMuted = isVideoMuted,
-                    playbackSpeed = videoPlaybackSpeed,
-                    controlsBridge = videoControlsBridge,
-                    onChromeVisibleChange = { showChrome = it },
-                    onSwipeDownDismiss = onBack
-                )
+                if (isCurrentPage) {
+                    ModernVideoPlayer(
+                        filePath = item.filePath,
+                        isActive = true,
+                        chromeVisible = showChrome,
+                        isMuted = isVideoMuted,
+                        playbackSpeed = videoPlaybackSpeed,
+                        controlsBridge = videoControlsBridge,
+                        onChromeVisibleChange = { showChrome = it },
+                        onSwipeDownDismiss = onBack
+                    )
+                } else {
+                    VideoPagePreview(filePath = item.filePath)
+                }
             } else {
                 ZoomablePhotoPage(
                     filePath = item.filePath,
@@ -549,6 +553,38 @@ fun ViewerScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoPagePreview(filePath: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+        contentAlignment = Alignment.Center
+    ) {
+        AsyncImage(
+            model = File(filePath),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize()
+        )
+        Surface(
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.50f),
+            border = BorderStroke(1.25.dp, Color.White.copy(alpha = 0.34f)),
+            modifier = Modifier.size(72.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(38.dp)
+                )
             }
         }
     }

@@ -222,7 +222,14 @@ private fun CameraCaptureContent(
         }
     }
 
-    LaunchedEffect(state.lensFacing, state.aspectRatio, state.handbackTrigger) {
+    LaunchedEffect(
+        state.lensFacing,
+        state.aspectRatio,
+        state.handbackTrigger,
+        settings.photoQuality,
+        settings.videoQuality,
+        settings.videoBitrate
+    ) {
         if (!state.isRecording && !state.isStartingRecording && !state.isAutoCapturing) {
             sessionManager.bindForInteractivePreview(lifecycleOwner)
         }
@@ -475,6 +482,8 @@ private fun CameraCaptureContent(
         CameraTopBar(
             state = state,
             flashAllowed = settings.flashAllowed,
+            videoQuality = settings.videoQuality,
+            videoBitrate = settings.videoBitrate,
             isBursting = isBursting,
             burstCount = burstCount,
             showQuickDrawer = showQuickDrawer,
@@ -484,6 +493,8 @@ private fun CameraCaptureContent(
                 showSettingsSheet = true
             },
             onToggleAspectRatio = { sessionManager.toggleAspectRatio() },
+            onCycleVideoQuality = { appSettings.setVideoQuality(settings.videoQuality.next()) },
+            onCycleVideoBitrate = { appSettings.setVideoBitrate(settings.videoBitrate.next()) },
             onToggleGrid = { sessionManager.toggleGrid() },
             onCycleTimer = { sessionManager.cycleTimerOption() },
             onCycleFlash = { sessionManager.cycleFlashMode() },
@@ -667,6 +678,9 @@ private fun CameraCaptureContent(
                 settings = settings,
                 onDismiss = { showSettingsSheet = false },
                 onThemeModeChange = { appSettings.setThemeMode(it) },
+                onPhotoQualityChange = { appSettings.setPhotoQuality(it) },
+                onVideoQualityChange = { appSettings.setVideoQuality(it) },
+                onVideoBitrateChange = { appSettings.setVideoBitrate(it) },
                 onFlashAllowedChange = { allowed ->
                     appSettings.setFlashAllowed(allowed)
                     if (!allowed) sessionManager.forceDisableFlash()

@@ -46,10 +46,12 @@ import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.GridOff
 import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Timelapse
 import androidx.compose.material.icons.rounded.Timer
@@ -88,6 +90,8 @@ import com.record.camera.camera.CameraSessionState
 import com.record.camera.camera.CaptureMode
 import com.record.camera.camera.TimerOption
 import com.record.camera.data.MediaItemEntity
+import com.record.camera.data.VideoBitrateOption
+import com.record.camera.data.VideoQualityOption
 import com.record.camera.ui.components.VelumGlassPill
 import com.record.camera.ui.theme.CameraOverlayColors
 import com.record.camera.ui.theme.VelumMotion
@@ -106,12 +110,16 @@ private const val BURST_HOLD_THRESHOLD_MS = 260L
 internal fun CameraTopBar(
     state: CameraSessionState,
     flashAllowed: Boolean,
+    videoQuality: VideoQualityOption,
+    videoBitrate: VideoBitrateOption,
     isBursting: Boolean,
     burstCount: Int,
     showQuickDrawer: Boolean,
     onToggleQuickDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
     onToggleAspectRatio: () -> Unit,
+    onCycleVideoQuality: () -> Unit,
+    onCycleVideoBitrate: () -> Unit,
     onToggleGrid: () -> Unit,
     onCycleTimer: () -> Unit,
     onCycleFlash: () -> Unit,
@@ -155,6 +163,15 @@ internal fun CameraTopBar(
                         (state.captureMode == CaptureMode.PHOTO && state.flashMode != ImageCapture.FLASH_MODE_OFF)
                     )
                 val ratioLabel = if (state.aspectRatio == AspectRatio.RATIO_4_3) "4:3" else "16:9"
+                val primaryBadgeLabel = if (state.captureMode == CaptureMode.VIDEO) {
+                    if (videoBitrate == VideoBitrateOption.AUTO) {
+                        videoQuality.shortLabel
+                    } else {
+                        "${videoQuality.shortLabel} · ${videoBitrate.shortLabel}"
+                    }
+                } else {
+                    ratioLabel
+                }
                 val chevronRotation by animateFloatAsState(
                     targetValue = if (showQuickDrawer) 180f else 0f,
                     animationSpec = VelumMotion.snappySpring(),
@@ -181,7 +198,7 @@ internal fun CameraTopBar(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = ratioLabel,
+                                text = primaryBadgeLabel,
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold
@@ -237,11 +254,21 @@ internal fun CameraTopBar(
                     QuickParametersPanel(
                         state = state,
                         ratioLabel = ratioLabel,
+                        videoQuality = videoQuality,
+                        videoBitrate = videoBitrate,
                         flashAllowed = flashAllowed,
                         hasActiveFlash = hasActiveFlash,
                         onToggleAspectRatio = {
                             onHaptic(HapticFeedbackType.TextHandleMove)
                             onToggleAspectRatio()
+                        },
+                        onCycleVideoQuality = {
+                            onHaptic(HapticFeedbackType.TextHandleMove)
+                            onCycleVideoQuality()
+                        },
+                        onCycleVideoBitrate = {
+                            onHaptic(HapticFeedbackType.TextHandleMove)
+                            onCycleVideoBitrate()
                         },
                         onToggleGrid = {
                             onHaptic(HapticFeedbackType.TextHandleMove)
@@ -266,9 +293,13 @@ internal fun CameraTopBar(
 private fun QuickParametersPanel(
     state: CameraSessionState,
     ratioLabel: String,
+    videoQuality: VideoQualityOption,
+    videoBitrate: VideoBitrateOption,
     flashAllowed: Boolean,
     hasActiveFlash: Boolean,
     onToggleAspectRatio: () -> Unit,
+    onCycleVideoQuality: () -> Unit,
+    onCycleVideoBitrate: () -> Unit,
     onToggleGrid: () -> Unit,
     onCycleTimer: () -> Unit,
     onCycleFlash: () -> Unit
@@ -288,12 +319,28 @@ private fun QuickParametersPanel(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            QuickControlTile(
-                icon = Icons.Rounded.AspectRatio,
-                label = ratioLabel,
-                active = state.aspectRatio == AspectRatio.RATIO_16_9,
-                onClick = onToggleAspectRatio
-            )
+            if (state.captureMode == CaptureMode.VIDEO) {
+                QuickControlTile(
+                    icon = Icons.Rounded.HighQuality,
+                    label = videoQuality.shortLabel,
+                    active = videoQuality != VideoQualityOption.FHD,
+                    onClick = onCycleVideoQuality
+                )
+
+                QuickControlTile(
+                    icon = Icons.Rounded.Speed,
+                    label = if (videoBitrate == VideoBitrateOption.AUTO) "码率自动" else "码率 ${videoBitrate.shortLabel}",
+                    active = videoBitrate != VideoBitrateOption.AUTO,
+                    onClick = onCycleVideoBitrate
+                )
+            } else {
+                QuickControlTile(
+                    icon = Icons.Rounded.AspectRatio,
+                    label = ratioLabel,
+                    active = state.aspectRatio == AspectRatio.RATIO_16_9,
+                    onClick = onToggleAspectRatio
+                )
+            }
 
             QuickControlTile(
                 icon = if (state.showGrid) Icons.Rounded.GridOn else Icons.Rounded.GridOff,
