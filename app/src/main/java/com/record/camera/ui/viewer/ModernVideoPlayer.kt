@@ -1,6 +1,7 @@
 package com.record.camera.ui.viewer
 
 import android.net.Uri
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -73,9 +74,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -88,6 +91,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
+
+private const val TAG = "ModernVideoPlayer"
 
 /**
  * Reactive bridge between the active [ModernVideoPlayer] page and [ViewerScreen]'s
@@ -156,13 +161,30 @@ internal fun ModernVideoPlayer(
     val dismissDragY = remember(filePath) { Animatable(0f) }
 
     val exoPlayer = remember(filePath) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(Uri.fromFile(File(filePath))))
-            playWhenReady = false
-            volume = if (isMuted) 0f else 1f
-            playbackParameters = PlaybackParameters(playbackSpeed)
-            prepare()
-        }
+        // Local files load instantly, so the stock 50s / ~137.5 MiB pre-buffer can pin
+        // 130 MB+ of byte[] chunks on the Java heap per player. Cap both duration and
+        // bytes (with prioritizeTimeOverSizeThresholds = false so the byte cap wins)
+        // to keep playback smooth for both 1080p and 4K without risking OOM.
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 1_500,
+                /* maxBufferMs = */ 4_000,
+                /* bufferForPlaybackMs = */ 500,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_000
+            )
+            .setTargetBufferBytes(12 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .setBackBuffer(0, false)
+            .build()
+        ExoPlayer.Builder(context)
+            .setLoadControl(loadControl)
+            .build().apply {
+                setMediaItem(MediaItem.fromUri(Uri.fromFile(File(filePath))))
+                playWhenReady = false
+                volume = if (isMuted) 0f else 1f
+                playbackParameters = PlaybackParameters(playbackSpeed)
+                prepare()
+            }
     }
 
     fun flashSeekLabel(label: String) {
@@ -264,6 +286,10 @@ internal fun ModernVideoPlayer(
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
                 if (playing) hasStartedOnce = true
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                Log.w(TAG, "Playback failed for $filePath", error)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
