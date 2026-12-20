@@ -1,21 +1,69 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="48dp"
     android:height="48dp"
     android:viewportWidth="48"
     android:viewportHeight="48">
-    <!-- Dark circular backdrop matching Velum launcher identity -->
-    <path
-        android:fillColor="#0E0E12"
-        android:pathData="M24,2 A22,22 0 1,1 23.99,2 Z" />
-    <!-- Outer screen frame (Picture-in-Picture / Floating Window) -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M15,16 L33,16 Q35,16 35,18 L35,30 Q35,32 33,32 L15,32 Q13,32 13,30 L13,18 Q13,16 15,16 Z"
-        android:strokeWidth="2.2"
-        android:strokeColor="#F4F4F5" />
-    <!-- Floating camera card inset -->
-    <path
-        android:fillColor="#F59E0B"
-        android:pathData="M24,23.5 L31.5,23.5 Q32.5,23.5 32.5,24.5 L32.5,28.5 Q32.5,29.5 31.5,29.5 L24,29.5 Q23,29.5 23,28.5 L23,24.5 Q23,23.5 24,23.5 Z" />
+    <!-- Sea-teal gradient circle matching Velum launcher icon -->
+    <path android:pathData="M24,2 A22,22 0 1,1 23.99,2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="46"
+                android:endY="46"
+                android:startX="2"
+                android:startY="2"
+                android:type="linear">
+                <item
+                    android:color="#FF458E8C"
+                    android:offset="0" />
+                <item
+                    android:color="#FF2F6D6E"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Upper-right fine-line PiP / floating window emblem -->
+    <group
+        android:scaleX="0.88"
+        android:scaleY="0.88"
+        android:translateX="31.5"
+        android:translateY="16.2">
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M-6,-4.8 H6 Q7.5,-4.8 7.5,-3.3 V3.3 Q7.5,4.8 6,4.8 H-6 Q-7.5,4.8 -7.5,3.3 V-3.3 Q-7.5,-4.8 -6,-4.8 Z"
+            android:strokeAlpha="0.68"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="1.8" />
+        <path
+            android:fillAlpha="0.88"
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M0.5,-0.5 H4.8 Q5.6,-0.5 5.6,0.3 V2.3 Q5.6,3.1 4.8,3.1 H0.5 Q-0.3,3.1 -0.3,2.3 V0.3 Q-0.3,-0.5 0.5,-0.5 Z" />
+    </group>
+
+    <!-- Lower-left minimalist Velum cat -->
+    <group
+        android:pivotX="18.5"
+        android:pivotY="29"
+        android:rotation="5">
+        <group
+            android:scaleX="0.56"
+            android:scaleY="0.56"
+            android:translateX="-6.14"
+            android:translateY="-6.14">
+            <path
+                android:fillColor="#FFEEF7F6"
+                android:pathData="M27.5,61Q26.5,45 32.5,43.5Q38.5,43.5 42.5,53.5Z" />
+            <path
+                android:fillColor="#FFEEF7F6"
+                android:pathData="M60.5,61Q61.5,45 55.5,43.5Q49.5,43.5 45.5,53.5Z" />
+            <path
+                android:fillColor="#FFEEF7F6"
+                android:pathData="M25,67a19,15 0 1,0 38,0a19,15 0 1,0 -38,0Z" />
+            <path
+                android:fillColor="#FF337374"
+                android:pathData="M34.5,66.5a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0ZM49.1,67a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0Z" />
+        </group>
+    </group>
 </vector>

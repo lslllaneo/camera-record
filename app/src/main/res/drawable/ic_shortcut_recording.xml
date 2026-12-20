@@ -1,21 +1,67 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="48dp"
     android:height="48dp"
     android:viewportWidth="48"
     android:viewportHeight="48">
-    <!-- Dark circular backdrop matching Velum launcher identity -->
-    <path
-        android:fillColor="#0E0E12"
-        android:pathData="M24,2 A22,22 0 1,1 23.99,2 Z" />
-    <!-- Outer record ring -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M24,13 A11,11 0 1,1 23.99,13 Z"
-        android:strokeWidth="2.2"
-        android:strokeColor="#F4F4F5" />
-    <!-- Crimson record core -->
-    <path
-        android:fillColor="#EF4444"
-        android:pathData="M24,18.2 A5.8,5.8 0 1,1 23.99,18.2 Z" />
+    <!-- Sea-teal gradient circle matching Velum launcher icon -->
+    <path android:pathData="M24,2 A22,22 0 1,1 23.99,2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="46"
+                android:endY="46"
+                android:startX="2"
+                android:startY="2"
+                android:type="linear">
+                <item
+                    android:color="#FF458E8C"
+                    android:offset="0" />
+                <item
+                    android:color="#FF2F6D6E"
+                    android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Upper-right fine-line record emblem -->
+    <group
+        android:translateX="32.5"
+        android:translateY="16.5">
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M0,-6.5 A6.5,6.5 0 1,1 -0.01,-6.5 Z"
+            android:strokeAlpha="0.68"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="2.0" />
+        <path
+            android:fillAlpha="0.88"
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M0,-3.2 A3.2,3.2 0 1,1 -0.01,-3.2 Z" />
+    </group>
+
+    <!-- Lower-left minimalist Velum cat -->
+    <group
+        android:pivotX="18.5"
+        android:pivotY="29"
+        android:rotation="5">
+        <group
+            android:scaleX="0.56"
+            android:scaleY="0.56"
+            android:translateX="-6.14"
+            android:translateY="-6.14">
+            <path
+                android:fillColor="#FFEEF7F6"
+                android:pathData="M27.5,61Q26.5,45 32.5,43.5Q38.5,43.5 42.5,53.5Z" />
+            <path
+                android:fillColor="#FFEEF7F6"
+                android:pathData="M60.5,61Q61.5,45 55.5,43.5Q49.5,43.5 45.5,53.5Z" />
+            <path
+                android:fillColor="#FFEEF7F6"
+                android:pathData="M25,67a19,15 0 1,0 38,0a19,15 0 1,0 -38,0Z" />
+            <path
+                android:fillColor="#FF337374"
+                android:pathData="M34.5,66.5a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0ZM49.1,67a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0Z" />
+        </group>
+    </group>
 </vector>

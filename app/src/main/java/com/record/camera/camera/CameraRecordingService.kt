@@ -7,6 +7,7 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.lifecycle.LifecycleService
+import com.record.camera.R
 import com.record.camera.VelumApplication
 import com.record.camera.util.Formatters
 
@@ -95,7 +96,8 @@ class CameraRecordingService : LifecycleService() {
             notificationManager = notificationManager,
             channelId = CHANNEL_ID,
             name = "后台录像状态",
-            description = "录像进行中保持后台录制不被系统中断"
+            description = "录像进行中保持后台录制不被系统中断",
+            legacyChannelId = "velum_recording_channel"
         )
     }
 
@@ -113,7 +115,7 @@ class CameraRecordingService : LifecycleService() {
         val pauseLabel = if (isPaused) "继续" else "暂停"
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setSmallIcon(R.drawable.ic_tile_velum)
             .setContentTitle(title)
             .setContentText("切出应用或锁屏均可继续录制，点击返回取景画面")
             .setOngoing(true)
@@ -131,7 +133,7 @@ class CameraRecordingService : LifecycleService() {
         const val ACTION_STOP = "com.record.camera.action.STOP_RECORDING"
         const val EXTRA_HAS_AUDIO = "extra_has_audio"
 
-        private const val CHANNEL_ID = "velum_recording_channel"
+        private const val CHANNEL_ID = "velum_recording_channel_min"
         private const val NOTIFICATION_ID = 1001
 
         @Volatile

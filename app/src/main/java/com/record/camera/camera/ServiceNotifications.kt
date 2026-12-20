@@ -20,17 +20,22 @@ internal object ServiceNotifications {
         notificationManager: NotificationManager,
         channelId: String,
         name: String,
-        description: String
+        description: String,
+        legacyChannelId: String? = null
     ) {
+        if (legacyChannelId != null) {
+            runCatching { notificationManager.deleteNotificationChannel(legacyChannelId) }
+        }
         val channel = NotificationChannel(
             channelId,
             name,
-            NotificationManager.IMPORTANCE_LOW
+            NotificationManager.IMPORTANCE_MIN
         ).apply {
             this.description = description
             setShowBadge(false)
             enableVibration(false)
             setSound(null, null)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
         }
         notificationManager.createNotificationChannel(channel)
     }

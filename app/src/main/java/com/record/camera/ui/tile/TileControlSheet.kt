@@ -52,9 +52,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.record.camera.R
 import com.record.camera.ui.theme.VelumMotion
 import com.record.camera.ui.theme.VelumRadius
 import com.record.camera.ui.theme.VelumThemeTokens
@@ -195,10 +197,10 @@ internal fun TileControlSheet(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Rounded.CameraAlt,
+                                        painter = painterResource(R.drawable.ic_tile_velum),
                                         contentDescription = null,
                                         tint = extra.accent,
-                                        modifier = Modifier.size(19.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
