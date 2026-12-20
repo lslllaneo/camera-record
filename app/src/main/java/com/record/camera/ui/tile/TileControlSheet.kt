@@ -30,7 +30,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -69,36 +71,63 @@ internal fun TileControlSheet(
     recRunning: Boolean,
     recPaused: Boolean,
     recDurationMs: Long,
+    audioRunning: Boolean,
+    audioPaused: Boolean,
+    audioDurationMs: Long,
+    audioQualityShortLabel: String,
     floatRunning: Boolean,
     onDismiss: () -> Unit,
     onAutoCaptureClick: () -> Unit,
     onBackgroundRecordingClick: () -> Unit,
+    onBackgroundAudioClick: () -> Unit,
     onFloatingCameraClick: () -> Unit,
     onOpenMainAppClick: () -> Unit,
-    onTogglePauseActive: () -> Unit
+    onTogglePauseCameraTask: () -> Unit,
+    onTogglePauseAudio: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     val extra = VelumThemeTokens.extra
 
-    val anyActive = recRunning || autoRunning || floatRunning
+    val anyActive = recRunning || audioRunning || autoRunning || floatRunning
     val statusAccent = when {
-        recRunning -> extra.crimson
+        recRunning || audioRunning -> extra.crimson
         autoRunning || floatRunning -> extra.accent
         else -> colors.onSurfaceVariant
     }
     val statusText = when {
         recRunning -> {
             val t = Formatters.formatDuration(recDurationMs)
-            if (recPaused) "录像已暂停 $t" else "后台录像 $t"
+            if (recPaused) "录像暂停 $t" else "后台录像 $t"
+        }
+
+        audioRunning && autoRunning -> {
+            val t = Formatters.formatDuration(audioDurationMs)
+            "录音 $t · 盲拍中"
+        }
+
+        audioRunning && floatRunning -> {
+            val t = Formatters.formatDuration(audioDurationMs)
+            "录音 $t · 悬浮窗"
+        }
+
+        audioRunning -> {
+            val t = Formatters.formatDuration(audioDurationMs)
+            if (audioPaused) "录音暂停 $t" else "后台录音 $t"
         }
 
         autoRunning -> {
             val countPart = if (autoCount > 0) "已拍 ${autoCount} 张" else "盲拍中"
-            if (autoPaused) "盲拍已暂停 · $countPart" else countPart
+            if (autoPaused) "盲拍暂停 · $countPart" else countPart
         }
 
         floatRunning -> "悬浮窗运行中"
         else -> "静默待命"
+    }
+    val isStatusPaused = when {
+        recRunning -> recPaused
+        audioRunning && !autoRunning && !floatRunning -> audioPaused
+        autoRunning && !audioRunning -> autoPaused
+        else -> false
     }
 
     val infiniteTransition = rememberInfiniteTransition(label = "statusPulse")
@@ -181,7 +210,7 @@ internal fun TileControlSheet(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "快捷拍摄控制中心",
+                                    text = "快捷拍摄与录音控制",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = colors.onSurfaceVariant
                                 )
@@ -191,7 +220,7 @@ internal fun TileControlSheet(
                         Surface(
                             shape = RoundedCornerShape(VelumRadius.Pill),
                             color = when {
-                                recRunning -> extra.crimsonSoft
+                                recRunning || audioRunning -> extra.crimsonSoft
                                 autoRunning || floatRunning -> extra.accentSoft
                                 else -> extra.cardElevated
                             },
@@ -209,7 +238,7 @@ internal fun TileControlSheet(
                                     Box(
                                         modifier = Modifier
                                             .size(7.dp)
-                                            .alpha(if (recPaused || autoPaused) 0.5f else pulseAlpha)
+                                            .alpha(if (isStatusPaused) 0.5f else pulseAlpha)
                                             .clip(CircleShape)
                                             .background(statusAccent)
                                     )
@@ -224,84 +253,34 @@ internal fun TileControlSheet(
                         }
                     }
 
-                    // Contextual Live Control Banner when Recording or Auto-Capturing
+                    // Contextual Live Control Banner for Video Recording or Auto-Capture
                     if (recRunning || autoRunning) {
-                        Spacer(modifier = Modifier.height(14.dp))
-                        val isPaused = if (recRunning) recPaused else autoPaused
-                        val activeAccent = if (recRunning) extra.crimson else extra.accent
-                        Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = if (recRunning) extra.crimsonSoft else extra.accentSoft,
-                            border = BorderStroke(1.dp, activeAccent.copy(alpha = 0.4f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = if (recRunning) "后台录像控制" else "自动盲拍控制",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = activeAccent,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Surface(
-                                        onClick = onTogglePauseActive,
-                                        shape = RoundedCornerShape(VelumRadius.Pill),
-                                        color = colors.surface
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                                                contentDescription = null,
-                                                tint = colors.onSurface,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = if (isPaused) "继续" else "暂停",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = colors.onSurface,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        onClick = {
-                                            if (recRunning) onBackgroundRecordingClick() else onAutoCaptureClick()
-                                        },
-                                        shape = RoundedCornerShape(VelumRadius.Pill),
-                                        color = activeAccent
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Stop,
-                                                contentDescription = null,
-                                                tint = if (recRunning) Color.White else colors.onPrimary,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = "结束",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = if (recRunning) Color.White else colors.onPrimary,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                    }
-                                }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        LiveTaskControlBanner(
+                            title = if (recRunning) "后台录像控制" else "自动盲拍控制",
+                            isPaused = if (recRunning) recPaused else autoPaused,
+                            accent = if (recRunning) extra.crimson else extra.accent,
+                            softBg = if (recRunning) extra.crimsonSoft else extra.accentSoft,
+                            onAccentContent = if (recRunning) Color.White else colors.onPrimary,
+                            onTogglePause = onTogglePauseCameraTask,
+                            onStop = {
+                                if (recRunning) onBackgroundRecordingClick() else onAutoCaptureClick()
                             }
-                        }
+                        )
+                    }
+
+                    // Contextual Live Control Banner for Audio Recording (can co-exist with Auto-Capture)
+                    if (audioRunning) {
+                        Spacer(modifier = Modifier.height(if (recRunning || autoRunning) 8.dp else 12.dp))
+                        LiveTaskControlBanner(
+                            title = "后台录音 · ${Formatters.formatDuration(audioDurationMs)}",
+                            isPaused = audioPaused,
+                            accent = extra.crimson,
+                            softBg = extra.crimsonSoft,
+                            onAccentContent = Color.White,
+                            onTogglePause = onTogglePauseAudio,
+                            onStop = onBackgroundAudioClick
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
@@ -335,11 +314,21 @@ internal fun TileControlSheet(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Row 2: 悬浮窗 | 主界面
+                    // Row 2: 后台录音 | 悬浮窗
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        BentoActionTile(
+                            icon = Icons.Rounded.Mic,
+                            title = "后台录音",
+                            subtitle = if (audioRunning) "录音中 · 点击停止" else "AAC $audioQualityShortLabel · 可并行拍照",
+                            active = audioRunning,
+                            activeAccent = extra.crimson,
+                            activeSoftBg = extra.crimsonSoft,
+                            onClick = onBackgroundAudioClick,
+                            modifier = Modifier.weight(1f)
+                        )
                         BentoActionTile(
                             icon = Icons.Rounded.PictureInPictureAlt,
                             title = "悬浮窗",
@@ -350,19 +339,152 @@ internal fun TileControlSheet(
                             onClick = onFloatingCameraClick,
                             modifier = Modifier.weight(1f)
                         )
-                        BentoActionTile(
-                            icon = Icons.Rounded.CameraAlt,
-                            title = "主界面",
-                            subtitle = "完整相机与私有暗房",
-                            active = false,
-                            activeAccent = extra.accent,
-                            activeSoftBg = extra.accentSoft,
-                            onClick = onOpenMainAppClick,
-                            modifier = Modifier.weight(1f)
-                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Row 3: Full-width Open Main App bar
+                    Surface(
+                        onClick = onOpenMainAppClick,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = extra.cardElevated,
+                        border = BorderStroke(0.75.dp, extra.borderSubtle)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colors.surface,
+                                    border = BorderStroke(0.5.dp, extra.borderSubtle),
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CameraAlt,
+                                            contentDescription = null,
+                                            tint = colors.onSurface,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Column {
+                                    Text(
+                                        text = "打开主界面",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = colors.onSurface,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "完整相机、录音与私有暗房",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveTaskControlBanner(
+    title: String,
+    isPaused: Boolean,
+    accent: Color,
+    softBg: Color,
+    onAccentContent: Color,
+    onTogglePause: () -> Unit,
+    onStop: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = softBg,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = accent,
+                fontWeight = FontWeight.SemiBold
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    onClick = onTogglePause,
+                    shape = RoundedCornerShape(VelumRadius.Pill),
+                    color = colors.surface
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                            contentDescription = null,
+                            tint = colors.onSurface,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = if (isPaused) "继续" else "暂停",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurface,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                Surface(
+                    onClick = onStop,
+                    shape = RoundedCornerShape(VelumRadius.Pill),
+                    color = accent
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Stop,
+                            contentDescription = null,
+                            tint = onAccentContent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "结束",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = onAccentContent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
@@ -396,7 +518,7 @@ private fun BentoActionTile(
 
     Surface(
         onClick = onClick,
-        modifier = modifier.height(96.dp),
+        modifier = modifier.height(94.dp),
         shape = RoundedCornerShape(20.dp),
         color = containerBg,
         border = BorderStroke(if (active) 1.25.dp else 0.75.dp, borderColor)

@@ -31,6 +31,8 @@ import androidx.compose.material.icons.rounded.BurstMode
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -261,15 +263,24 @@ internal fun MediaGridTile(
             .background(colors.surfaceVariant)
             .clickable(onClick = onClick)
     ) {
-        AsyncImage(
-            model = File(item.filePath),
-            contentDescription = item.fileName,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .fillMaxSize()
-                .scale(imageScale)
-                .clip(RoundedCornerShape(VelumRadius.Thumb))
-        )
+        if (item.mediaType == MediaType.AUDIO) {
+            AudioGridTileArtwork(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .scale(imageScale)
+                    .clip(RoundedCornerShape(VelumRadius.Thumb))
+            )
+        } else {
+            AsyncImage(
+                model = File(item.filePath),
+                contentDescription = item.fileName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .scale(imageScale)
+                    .clip(RoundedCornerShape(VelumRadius.Thumb))
+            )
+        }
 
         if (isSelected) {
             Box(
@@ -345,6 +356,61 @@ internal fun MediaGridTile(
                 contentDescription = null,
                 modifier = Modifier.align(Alignment.BottomEnd)
             )
+
+            item.mediaType == MediaType.AUDIO -> TileBadgePill(
+                icon = Icons.Rounded.GraphicEq,
+                text = Formatters.formatDuration(item.durationMs),
+                contentDescription = null,
+                modifier = Modifier.align(Alignment.BottomEnd)
+            )
+        }
+    }
+}
+
+@Composable
+private fun AudioGridTileArtwork(modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val extra = VelumThemeTokens.extra
+
+    Box(
+        modifier = modifier
+            .background(extra.cardElevated)
+            .border(0.5.dp, extra.borderSubtle, RoundedCornerShape(VelumRadius.Thumb)),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = extra.accentSoft,
+                border = BorderStroke(0.75.dp, extra.accent.copy(alpha = 0.35f)),
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = "录音",
+                        tint = extra.accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(6.dp, 12.dp, 18.dp, 10.dp, 15.dp, 8.dp).forEach { h ->
+                    Box(
+                        modifier = Modifier
+                            .width(2.5.dp)
+                            .height(h)
+                            .clip(CircleShape)
+                            .background(colors.onSurfaceVariant.copy(alpha = 0.38f))
+                    )
+                }
+            }
         }
     }
 }
@@ -411,6 +477,7 @@ internal fun EmptyVaultPlaceholder(
                     GalleryFilter.FAVORITES -> "还没有标星的精选作品"
                     GalleryFilter.BURSTS -> "还没有连拍作品"
                     GalleryFilter.VIDEOS -> "还没有录制的视频"
+                    GalleryFilter.AUDIO -> "还没有录制的音频"
                 },
                 style = MaterialTheme.typography.titleMedium,
                 color = colors.onBackground
@@ -420,7 +487,7 @@ internal fun EmptyVaultPlaceholder(
                     text = if (filter == GalleryFilter.BURSTS) {
                         "在拍照模式下长按快门即可高速连拍，连拍的照片会自动堆叠归类。"
                     } else {
-                        "拍完的照片和视频会先安静地躺在这里，挑出最满意的再导出到系统相册。"
+                        "拍完的照片、视频与录音会先安静地保存在这里，挑选后再导出到系统目录。"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant

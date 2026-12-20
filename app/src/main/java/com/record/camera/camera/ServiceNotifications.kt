@@ -69,6 +69,11 @@ internal object ServiceNotifications {
         }
     }
 
+    fun microphoneForegroundServiceType(): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return 0
+        return ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+    }
+
     fun requestStopService(
         context: Context,
         serviceClass: Class<out Service>,

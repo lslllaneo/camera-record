@@ -515,9 +515,9 @@ internal class FloatingOverlayViews(
                 val dur = Formatters.formatDuration(state.recordingDurationMs)
                 if (state.isPaused) "‖ $dur" else "● $dur"
             }
-            isStealthMode -> if (state.captureMode == CaptureMode.PHOTO) "照片" else "录像"
-            state.captureMode == CaptureMode.PHOTO -> "照片 · 长按连拍"
-            else -> "录像模式"
+            isStealthMode -> if (state.captureMode == CaptureMode.VIDEO) "录像" else "照片"
+            state.captureMode == CaptureMode.VIDEO -> "录像模式"
+            else -> "照片 · 长按连拍"
         }
         statusText.setTextColor(
             when {

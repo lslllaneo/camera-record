@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.DashboardCustomize
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Speed
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.record.camera.data.AppSettingsState
+import com.record.camera.data.AudioQualityOption
 import com.record.camera.data.PhotoQualityOption
 import com.record.camera.data.ThemeMode
 import com.record.camera.data.VideoBitrateOption
@@ -327,6 +329,7 @@ internal fun CameraSettingsSheet(
     onPhotoQualityChange: (PhotoQualityOption) -> Unit,
     onVideoQualityChange: (VideoQualityOption) -> Unit,
     onVideoBitrateChange: (VideoBitrateOption) -> Unit,
+    onAudioQualityChange: (AudioQualityOption) -> Unit,
     onFlashAllowedChange: (Boolean) -> Unit,
     onHapticsEnabledChange: (Boolean) -> Unit,
     onVolumeKeyShutterChange: (Boolean) -> Unit,
@@ -410,8 +413,8 @@ internal fun CameraSettingsSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Section 2: Capture Quality & Bitrate
-            SettingsSectionLabel(text = "画质与码率")
+            // Section 2: Capture Quality, Bitrate & Audio Quality
+            SettingsSectionLabel(text = "画质与音质")
             Surface(
                 shape = RoundedCornerShape(VelumRadius.Card),
                 color = extra.cardElevated,
@@ -536,6 +539,44 @@ internal fun CameraSettingsSheet(
                             )
                         }
                     }
+
+                    HorizontalDivider(
+                        color = extra.borderSubtle,
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+
+                    // Audio Quality
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Mic,
+                            contentDescription = null,
+                            tint = extra.accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "录音音质",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurface,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = settings.audioQuality.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    VelumSegmentedControl(
+                        options = AudioQualityOption.entries.map { it to "${it.label} ${it.shortLabel}" },
+                        selected = settings.audioQuality,
+                        onSelect = onAudioQualityChange
+                    )
                 }
             }
 

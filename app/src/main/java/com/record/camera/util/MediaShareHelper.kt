@@ -26,19 +26,14 @@ object MediaShareHelper {
             return
         }
         val uris = ArrayList<android.net.Uri>(items.size)
-        var hasPhoto = false
-        var hasVideo = false
+        val mimeTypes = HashSet<String>()
         items.forEach { item ->
             val uri = fileUri(context, item) ?: return@forEach
             uris.add(uri)
-            if (item.mediaType == MediaType.VIDEO) hasVideo = true else hasPhoto = true
+            mimeTypes.add(mimeTypeFor(item.mediaType))
         }
         if (uris.isEmpty()) return
-        val mime = when {
-            hasPhoto && hasVideo -> "*/*"
-            hasVideo -> mimeTypeFor(MediaType.VIDEO)
-            else -> mimeTypeFor(MediaType.PHOTO)
-        }
+        val mime = if (mimeTypes.size == 1) mimeTypes.first() else "*/*"
         val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
             type = mime
             putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
@@ -65,6 +60,9 @@ object MediaShareHelper {
         return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
 
-    private fun mimeTypeFor(type: MediaType): String =
-        if (type == MediaType.VIDEO) "video/mp4" else "image/jpeg"
+    private fun mimeTypeFor(type: MediaType): String = when (type) {
+        MediaType.VIDEO -> "video/mp4"
+        MediaType.AUDIO -> "audio/mp4"
+        MediaType.PHOTO -> "image/jpeg"
+    }
 }

@@ -47,7 +47,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.math.abs
 
-enum class CaptureMode { PHOTO, VIDEO }
+enum class CaptureMode { PHOTO, VIDEO, AUDIO }
 enum class TimerOption(val seconds: Int) { OFF(0), THREE(3), TEN(10) }
 
 internal enum class CameraOwner {
@@ -170,10 +170,10 @@ class CameraSessionManager(
         _state.update {
             it.copy(
                 captureMode = mode,
-                torchEnabled = if (mode == CaptureMode.PHOTO) false else it.torchEnabled
+                torchEnabled = if (mode != CaptureMode.VIDEO) false else it.torchEnabled
             )
         }
-        if (mode == CaptureMode.PHOTO) {
+        if (mode != CaptureMode.VIDEO) {
             applyTorch(false)
         }
     }
@@ -493,6 +493,16 @@ class CameraSessionManager(
         releaseOwner(CameraOwner.OVERLAY, triggerHandback)
     }
 
+    /**
+     * Releases interactive camera preview (e.g., when switching to Audio mode) without
+     * disturbing background Auto-Capture, Recording, or Floating Overlay services.
+     */
+    fun unbindInteractivePreview() {
+        if (owner == CameraOwner.PREVIEW) {
+            releaseOwner(CameraOwner.PREVIEW, triggerHandback = false)
+        }
+    }
+
     private fun releaseOwner(expectedOwner: CameraOwner, triggerHandback: Boolean) {
         val wasOwned = owner == expectedOwner
         if (wasOwned) {
@@ -676,6 +686,10 @@ class CameraSessionManager(
     }
 
     fun startBackgroundSafeRecording(hasAudioPermission: Boolean) {
+        if (AudioRecordingService.isRunning) {
+            postStatusMessage("录音进行中，请先停止录音")
+            return
+        }
         if (isBoundToOverlay) {
             postStatusMessage("请先关闭悬浮窗相机")
             return
@@ -736,6 +750,11 @@ class CameraSessionManager(
         onRecordingFinished: () -> Unit
     ) {
         val st = _state.value
+        if (AudioRecordingService.isRunning) {
+            postStatusMessage("录音进行中，请先停止录音")
+            onRecordingFinished()
+            return
+        }
         if (!isBoundToOverlay || st.isRecording || st.isStartingRecording) {
             onRecordingFinished()
             return

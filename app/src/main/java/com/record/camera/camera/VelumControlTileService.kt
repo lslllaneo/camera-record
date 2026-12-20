@@ -22,6 +22,7 @@ class VelumControlTileService : TileService() {
 
     private val app: VelumApplication get() = application as VelumApplication
     private val sessionManager: CameraSessionManager get() = app.cameraSessionManager
+    private val audioManager: AudioRecordingManager get() = app.audioRecordingManager
 
     override fun onStartListening() {
         super.onStartListening()
@@ -37,7 +38,8 @@ class VelumControlTileService : TileService() {
     private fun syncTile() {
         val tile = qsTile ?: return
         val state = sessionManager.state.value
-        val status = CameraServiceCoordinator.queryStatus(sessionManager)
+        val audioState = audioManager.state.value
+        val status = CameraServiceCoordinator.queryStatus(sessionManager, audioManager)
 
         tile.label = getString(R.string.tile_velum)
         tile.icon = Icon.createWithResource(this, R.drawable.ic_tile_velum)
@@ -46,6 +48,21 @@ class VelumControlTileService : TileService() {
             status.recording -> {
                 tile.state = Tile.STATE_ACTIVE
                 tile.subtitle = if (state.isPaused) "录像暂停" else "录像中"
+            }
+
+            status.audioRecording && status.autoCapturing -> {
+                tile.state = Tile.STATE_ACTIVE
+                tile.subtitle = "录音+盲拍"
+            }
+
+            status.audioRecording && status.floating -> {
+                tile.state = Tile.STATE_ACTIVE
+                tile.subtitle = "录音+悬浮窗"
+            }
+
+            status.audioRecording -> {
+                tile.state = Tile.STATE_ACTIVE
+                tile.subtitle = if (audioState.isPaused) "录音暂停" else "录音中"
             }
 
             status.autoCapturing -> {

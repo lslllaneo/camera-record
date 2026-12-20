@@ -96,6 +96,46 @@ enum class VideoBitrateOption(
     }
 }
 
+enum class AudioQualityOption(
+    val label: String,
+    val shortLabel: String,
+    val bitrateBps: Int,
+    val sampleRateHz: Int,
+    val description: String
+) {
+    STANDARD(
+        label = "标准",
+        shortLabel = "64k",
+        bitrateBps = 64_000,
+        sampleRateHz = 32_000,
+        description = "AAC 64 kbps · 约 0.5 MB/分钟，适合长时间录音"
+    ),
+    HIGH(
+        label = "高清",
+        shortLabel = "128k",
+        bitrateBps = 128_000,
+        sampleRateHz = 44_100,
+        description = "AAC 128 kbps · 约 1.0 MB/分钟，人声清晰均衡（默认）"
+    ),
+    STUDIO(
+        label = "高保真",
+        shortLabel = "256k",
+        bitrateBps = 256_000,
+        sampleRateHz = 48_000,
+        description = "AAC 256 kbps · 约 1.9 MB/分钟，48 kHz 保留更多细节"
+    );
+
+    fun next(): AudioQualityOption {
+        val list = entries
+        return list[(ordinal + 1) % list.size]
+    }
+
+    companion object {
+        fun fromStored(name: String?): AudioQualityOption =
+            entries.firstOrNull { it.name == name } ?: HIGH
+    }
+}
+
 data class AppSettingsState(
     /** Appearance preference for Gallery, Sheets, and Quick Tile panel. */
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -106,10 +146,11 @@ data class AppSettingsState(
     /** Allow hardware volume keys to trigger shutter / recording while on Camera screen. */
     val volumeKeyShutter: Boolean = true,
 
-    // Photo & video capture quality / bitrate settings
+    // Photo, video & audio capture quality / bitrate settings
     val photoQuality: PhotoQualityOption = PhotoQualityOption.HIGH,
     val videoQuality: VideoQualityOption = VideoQualityOption.FHD,
     val videoBitrate: VideoBitrateOption = VideoBitrateOption.AUTO,
+    val audioQuality: AudioQualityOption = AudioQualityOption.HIGH,
 
     // Auto-capture (background interval blind capture) defaults
     val autoIntervalSec: Int = 5,
@@ -134,6 +175,7 @@ class AppSettings(context: Context) {
         photoQuality = PhotoQualityOption.fromStored(prefs.getString(KEY_PHOTO_QUALITY, PhotoQualityOption.HIGH.name)),
         videoQuality = VideoQualityOption.fromStored(prefs.getString(KEY_VIDEO_QUALITY, VideoQualityOption.FHD.name)),
         videoBitrate = VideoBitrateOption.fromStored(prefs.getString(KEY_VIDEO_BITRATE, VideoBitrateOption.AUTO.name)),
+        audioQuality = AudioQualityOption.fromStored(prefs.getString(KEY_AUDIO_QUALITY, AudioQualityOption.HIGH.name)),
         autoIntervalSec = prefs.getInt(KEY_AUTO_INTERVAL_SEC, 5).coerceIn(2, 300),
         autoShotsPerRound = prefs.getInt(KEY_AUTO_SHOTS_PER_ROUND, 2).coerceIn(1, 10),
         autoMaxShots = prefs.getInt(KEY_AUTO_MAX_SHOTS, 60).coerceAtLeast(0),
@@ -175,6 +217,11 @@ class AppSettings(context: Context) {
         _state.value = _state.value.copy(videoBitrate = bitrate)
     }
 
+    fun setAudioQuality(quality: AudioQualityOption) {
+        prefs.edit().putString(KEY_AUDIO_QUALITY, quality.name).apply()
+        _state.value = _state.value.copy(audioQuality = quality)
+    }
+
     fun updateAutoCaptureConfig(
         intervalSec: Int = _state.value.autoIntervalSec,
         shotsPerRound: Int = _state.value.autoShotsPerRound,
@@ -207,6 +254,7 @@ class AppSettings(context: Context) {
         private const val KEY_PHOTO_QUALITY = "photo_quality"
         private const val KEY_VIDEO_QUALITY = "video_quality"
         private const val KEY_VIDEO_BITRATE = "video_bitrate"
+        private const val KEY_AUDIO_QUALITY = "audio_quality"
         private const val KEY_AUTO_INTERVAL_SEC = "auto_interval_sec"
         private const val KEY_AUTO_SHOTS_PER_ROUND = "auto_shots_per_round"
         private const val KEY_AUTO_MAX_SHOTS = "auto_max_shots"
