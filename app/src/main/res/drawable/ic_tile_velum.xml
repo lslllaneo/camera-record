@@ -2,21 +2,24 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
     android:height="24dp"
+    android:tint="#FFFFFF"
     android:viewportWidth="24"
-    android:viewportHeight="24"
-    android:tint="#FFFFFF">
-    <!-- Monochrome Velum aperture emblem for Quick Settings Tile -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M12,3 A9,9 0 1,1 11.99,3 Z"
-        android:strokeWidth="2.0"
-        android:strokeColor="#FFFFFFFF" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M12,6.5 A5.5,5.5 0 1,1 11.99,6.5 Z"
-        android:strokeWidth="1.4"
-        android:strokeColor="#FFFFFFFF" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M12,9.7 A2.3,2.3 0 1,1 11.99,9.7 Z" />
+    android:viewportHeight="24">
+    <!-- Minimalist Velum cat emblem matching the app launcher icon -->
+    <group
+        android:scaleX="0.50"
+        android:scaleY="0.50"
+        android:translateX="-10"
+        android:translateY="-19.2">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M27.5,61Q26.5,45 32.5,43.5Q38.5,43.5 42.5,53.5Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M60.5,61Q61.5,45 55.5,43.5Q49.5,43.5 45.5,53.5Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="M25,67a19,15 0 1,0 38,0a19,15 0 1,0 -38,0ZM34.5,66.5a2.1,2.1 0 1,0 4.2,0a2.1,2.1 0 1,0 -4.2,0ZM49.3,67a2.1,2.1 0 1,0 4.2,0a2.1,2.1 0 1,0 -4.2,0Z" />
+    </group>
 </vector>

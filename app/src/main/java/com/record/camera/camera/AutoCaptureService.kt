@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
+import com.record.camera.R
 import com.record.camera.VelumApplication
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -282,7 +283,7 @@ class AutoCaptureService : LifecycleService() {
         val openIntent = ServiceNotifications.openMainAppPendingIntent(this, 20)
         val pauseLabel = if (isPaused) "继续" else "暂停"
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setSmallIcon(R.drawable.ic_tile_velum)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
@@ -312,7 +313,8 @@ class AutoCaptureService : LifecycleService() {
             notificationManager = notificationManager,
             channelId = CHANNEL_ID,
             name = "自动盲拍",
-            description = "后台定时静默盲拍运行状态"
+            description = "后台定时静默盲拍运行状态",
+            legacyChannelId = "velum_autocapture_channel"
         )
     }
 
@@ -327,7 +329,7 @@ class AutoCaptureService : LifecycleService() {
         private const val INTRA_ROUND_GAP_MS = 180L
         private const val MAX_SAFE_DURATION_MS = 30 * 60_000L
 
-        private const val CHANNEL_ID = "velum_autocapture_channel"
+        private const val CHANNEL_ID = "velum_autocapture_channel_min"
         private const val NOTIFICATION_ID = 1003
 
         @Volatile

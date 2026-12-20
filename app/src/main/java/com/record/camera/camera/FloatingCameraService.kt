@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
+import com.record.camera.R
 import com.record.camera.VelumApplication
 import com.record.camera.util.Formatters
 import com.record.camera.util.hasAudioPermission
@@ -91,7 +92,8 @@ class FloatingCameraService : LifecycleService() {
             notificationManager = notificationManager,
             channelId = CHANNEL_ID,
             name = "悬浮相机",
-            description = "保持悬浮相机在其他应用上层运行"
+            description = "保持悬浮相机在其他应用上层运行",
+            legacyChannelId = "velum_floating_channel"
         )
 
         scope.launch {
@@ -986,7 +988,7 @@ class FloatingCameraService : LifecycleService() {
         }
 
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
+            .setSmallIcon(R.drawable.ic_tile_velum)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)
@@ -1089,7 +1091,7 @@ class FloatingCameraService : LifecycleService() {
         private const val STEALTH_AUTO_HIDE_MS = 15_000L
         private const val IDLE_CAMERA_RELEASE_MS = 180_000L
 
-        private const val CHANNEL_ID = "velum_floating_channel"
+        private const val CHANNEL_ID = "velum_floating_channel_min"
         private const val NOTIFICATION_ID = 1002
 
         @Volatile

@@ -4,18 +4,69 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Minimalist camera aperture / veil emblem -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M54,28 A26,26 0 1,1 53.99,28 Z"
-        android:strokeWidth="3.5"
-        android:strokeColor="#F4F4F5" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M54,37 A17,17 0 1,1 53.99,37 Z"
-        android:strokeWidth="2"
-        android:strokeColor="#F59E0B" />
-    <path
-        android:fillColor="#F59E0B"
-        android:pathData="M54,48 A6,6 0 1,1 53.99,48 Z" />
+    <!-- Velum: 右上角细线条取景框符号，左下角一只极简小猫 -->
+    <group
+        android:rotation="-10"
+        android:scaleX="0.88"
+        android:scaleY="0.88"
+        android:translateX="71"
+        android:translateY="38">
+        <path
+            android:pathData="M-10,-4.5V-7.5Q-10,-10 -7.5,-10H-4.5"
+            android:strokeAlpha="0.62"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="3.4" />
+        <path
+            android:pathData="M4.5,-10H7.5Q10,-10 10,-7.5V-4.5"
+            android:strokeAlpha="0.62"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="3.4" />
+        <path
+            android:pathData="M10,4.5V7.5Q10,10 7.5,10H4.5"
+            android:strokeAlpha="0.62"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="3.4" />
+        <path
+            android:pathData="M-4.5,10H-7.5Q-10,10 -10,7.5V4.5"
+            android:strokeAlpha="0.62"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="3.4" />
+        <path
+            android:fillAlpha="0.62"
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M-2.2,0a2.2,2.2 0 1,0 4.4,0a2.2,2.2 0 1,0 -4.4,0Z" />
+    </group>
+
+    <group
+        android:pivotX="44"
+        android:pivotY="66"
+        android:rotation="5"
+        android:scaleX="1.02"
+        android:scaleY="1.02"
+        android:translateX="-1"
+        android:translateY="2">
+        <!-- Left & right rounded cat ears -->
+        <path
+            android:fillColor="#FFEEF7F6"
+            android:pathData="M27.5,61Q26.5,45 32.5,43.5Q38.5,43.5 42.5,53.5Z" />
+        <path
+            android:fillColor="#FFEEF7F6"
+            android:pathData="M60.5,61Q61.5,45 55.5,43.5Q49.5,43.5 45.5,53.5Z" />
+        <!-- Soft oval head -->
+        <path
+            android:fillColor="#FFEEF7F6"
+            android:pathData="M25,67a19,15 0 1,0 38,0a19,15 0 1,0 -38,0Z" />
+        <!-- Minimalist dot eyes -->
+        <path
+            android:fillColor="#FF337374"
+            android:pathData="M34.5,66.5a2.1,2.1 0 1,0 4.2,0a2.1,2.1 0 1,0 -4.2,0ZM49.3,67a2.1,2.1 0 1,0 4.2,0a2.1,2.1 0 1,0 -4.2,0Z" />
+    </group>
 </vector>
