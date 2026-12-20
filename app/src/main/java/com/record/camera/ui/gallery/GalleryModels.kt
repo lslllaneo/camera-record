@@ -9,7 +9,8 @@ enum class GalleryFilter(val label: String) {
     UNEXPORTED("未导出"),
     FAVORITES("已标星"),
     BURSTS("连拍"),
-    VIDEOS("视频");
+    VIDEOS("视频"),
+    AUDIO("录音");
 
     fun matches(item: MediaItemEntity, burstCounts: Map<String, Int>): Boolean = when (this) {
         ALL -> true
@@ -20,6 +21,7 @@ enum class GalleryFilter(val label: String) {
             gid != null && (burstCounts[gid] ?: 0) >= 2
         }
         VIDEOS -> item.mediaType == MediaType.VIDEO
+        AUDIO -> item.mediaType == MediaType.AUDIO
     }
 
     fun filter(

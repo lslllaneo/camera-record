@@ -80,6 +80,11 @@
             android:foregroundServiceType="camera" />
 
         <service
+            android:name=".camera.AudioRecordingService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <service
             android:name=".camera.VelumControlTileService"
             android:exported="true"
             android:icon="@drawable/ic_tile_velum"

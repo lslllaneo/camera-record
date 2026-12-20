@@ -58,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.record.camera.data.MediaExporter
 import com.record.camera.data.MediaItemEntity
 import com.record.camera.data.MediaRepository
 import com.record.camera.ui.components.VelumConfirmSheet
@@ -493,12 +494,15 @@ fun GalleryScreen(
 
     val pendingExport = exportTargets
     if (pendingExport != null) {
+        val destinationLabel = remember(pendingExport) {
+            MediaExporter.exportDestinationLabel(pendingExport)
+        }
         VelumConfirmSheet(
-            title = if (isExporting) "正在导出到相册" else "导出到系统相册",
-            description = "将 ${pendingExport.size} 项作品导出至系统相册（DCIM/Velum），导出后系统相册即可识别。",
+            title = if (isExporting) "正在导出" else "导出到系统媒体库",
+            description = "将 ${pendingExport.size} 项作品导出至$destinationLabel，导出后系统即可识别。",
             confirmLabel = "确认导出 (${pendingExport.size})",
             icon = Icons.Rounded.FileUpload,
-            checkboxLabel = "导出后从私有暗房删除原片",
+            checkboxLabel = "导出后从私有暗房删除原文件",
             checkboxChecked = deleteAfterExport,
             onCheckboxChange = { deleteAfterExport = it },
             isBusy = isExporting,
@@ -522,7 +526,7 @@ fun GalleryScreen(
                     exportTargets = null
                     exitSelectionMode()
                     val msg = if (result.failed == 0) {
-                        "已成功导出 ${result.succeeded} 项至系统相册"
+                        "已成功导出 ${result.succeeded} 项"
                     } else {
                         "成功 ${result.succeeded} 项，失败 ${result.failed} 项"
                     }

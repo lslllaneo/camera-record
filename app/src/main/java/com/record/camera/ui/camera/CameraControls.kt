@@ -44,9 +44,11 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.GridOff
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -85,11 +87,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.record.camera.camera.AudioRecordingState
 import com.record.camera.camera.CameraSessionManager
 import com.record.camera.camera.CameraSessionState
 import com.record.camera.camera.CaptureMode
 import com.record.camera.camera.TimerOption
+import com.record.camera.data.AudioQualityOption
 import com.record.camera.data.MediaItemEntity
+import com.record.camera.data.MediaType
 import com.record.camera.data.VideoBitrateOption
 import com.record.camera.data.VideoQualityOption
 import com.record.camera.ui.components.VelumGlassPill
@@ -109,9 +114,11 @@ private const val BURST_HOLD_THRESHOLD_MS = 260L
 @Composable
 internal fun CameraTopBar(
     state: CameraSessionState,
+    audioState: AudioRecordingState,
     flashAllowed: Boolean,
     videoQuality: VideoQualityOption,
     videoBitrate: VideoBitrateOption,
+    audioQuality: AudioQualityOption,
     isBursting: Boolean,
     burstCount: Int,
     showQuickDrawer: Boolean,
@@ -120,14 +127,19 @@ internal fun CameraTopBar(
     onToggleAspectRatio: () -> Unit,
     onCycleVideoQuality: () -> Unit,
     onCycleVideoBitrate: () -> Unit,
+    onSelectAudioQuality: (AudioQualityOption) -> Unit,
     onToggleGrid: () -> Unit,
     onCycleTimer: () -> Unit,
     onCycleFlash: () -> Unit,
     onToggleAutoCapturePause: () -> Unit,
     onStopAutoCapture: () -> Unit,
+    onToggleAudioPause: () -> Unit,
+    onStopAudio: () -> Unit,
+    onJumpToAudioMode: () -> Unit,
     onHaptic: (HapticFeedbackType) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isAudioMode = state.captureMode == CaptureMode.AUDIO
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -146,6 +158,13 @@ internal fun CameraTopBar(
                 durationMs = state.recordingDurationMs
             )
 
+            isAudioMode && audioState.isRecording -> RecordingStatusPill(
+                isPaused = audioState.isPaused,
+                durationMs = audioState.durationMs,
+                activePrefix = "后台录音",
+                pausedPrefix = "录音暂停"
+            )
+
             isBursting -> BurstStatusPill(count = burstCount)
 
             state.isAutoCapturing -> AutoCaptureStatusPill(
@@ -158,19 +177,22 @@ internal fun CameraTopBar(
             )
 
             else -> {
-                val hasActiveFlash = flashAllowed && (
+                val hasActiveFlash = !isAudioMode && flashAllowed && (
                     (state.captureMode == CaptureMode.VIDEO && state.torchEnabled) ||
                         (state.captureMode == CaptureMode.PHOTO && state.flashMode != ImageCapture.FLASH_MODE_OFF)
                     )
                 val ratioLabel = if (state.aspectRatio == AspectRatio.RATIO_4_3) "4:3" else "16:9"
-                val primaryBadgeLabel = if (state.captureMode == CaptureMode.VIDEO) {
-                    if (videoBitrate == VideoBitrateOption.AUTO) {
-                        videoQuality.shortLabel
-                    } else {
-                        "${videoQuality.shortLabel} · ${videoBitrate.shortLabel}"
+                val primaryBadgeLabel = when (state.captureMode) {
+                    CaptureMode.VIDEO -> {
+                        if (videoBitrate == VideoBitrateOption.AUTO) {
+                            videoQuality.shortLabel
+                        } else {
+                            "${videoQuality.shortLabel} · ${videoBitrate.shortLabel}"
+                        }
                     }
-                } else {
-                    ratioLabel
+
+                    CaptureMode.AUDIO -> "AAC · ${audioQuality.shortLabel}"
+                    CaptureMode.PHOTO -> ratioLabel
                 }
                 val chevronRotation by animateFloatAsState(
                     targetValue = if (showQuickDrawer) 180f else 0f,
@@ -219,7 +241,7 @@ internal fun CameraTopBar(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            if (state.showGrid) {
+                            if (!isAudioMode && state.showGrid) {
                                 Box(
                                     modifier = Modifier
                                         .size(5.dp)
@@ -229,7 +251,7 @@ internal fun CameraTopBar(
                             }
                             Icon(
                                 imageVector = Icons.Rounded.ExpandMore,
-                                contentDescription = "展开拍摄参数",
+                                contentDescription = "展开参数",
                                 tint = Color.White.copy(alpha = 0.8f),
                                 modifier = Modifier
                                     .size(18.dp)
@@ -240,7 +262,7 @@ internal fun CameraTopBar(
 
                     TopCircleGlassButton(
                         icon = Icons.Rounded.Settings,
-                        contentDescription = "相机设置",
+                        contentDescription = "应用设置",
                         onClick = onOpenSettings,
                         modifier = Modifier.align(Alignment.CenterEnd)
                     )
@@ -251,39 +273,168 @@ internal fun CameraTopBar(
                     enter = expandVertically(VelumMotion.snappySpring()) + fadeIn(tween(150)),
                     exit = shrinkVertically(VelumMotion.snappySpring()) + fadeOut(tween(120))
                 ) {
-                    QuickParametersPanel(
-                        state = state,
-                        ratioLabel = ratioLabel,
-                        videoQuality = videoQuality,
-                        videoBitrate = videoBitrate,
-                        flashAllowed = flashAllowed,
-                        hasActiveFlash = hasActiveFlash,
-                        onToggleAspectRatio = {
-                            onHaptic(HapticFeedbackType.TextHandleMove)
-                            onToggleAspectRatio()
-                        },
-                        onCycleVideoQuality = {
-                            onHaptic(HapticFeedbackType.TextHandleMove)
-                            onCycleVideoQuality()
-                        },
-                        onCycleVideoBitrate = {
-                            onHaptic(HapticFeedbackType.TextHandleMove)
-                            onCycleVideoBitrate()
-                        },
-                        onToggleGrid = {
-                            onHaptic(HapticFeedbackType.TextHandleMove)
-                            onToggleGrid()
-                        },
-                        onCycleTimer = {
-                            onHaptic(HapticFeedbackType.TextHandleMove)
-                            onCycleTimer()
-                        },
-                        onCycleFlash = {
-                            onHaptic(HapticFeedbackType.TextHandleMove)
-                            onCycleFlash()
-                        }
-                    )
+                    if (isAudioMode) {
+                        QuickAudioQualityPanel(
+                            selected = audioQuality,
+                            onSelect = {
+                                onHaptic(HapticFeedbackType.TextHandleMove)
+                                onSelectAudioQuality(it)
+                            }
+                        )
+                    } else {
+                        QuickParametersPanel(
+                            state = state,
+                            ratioLabel = ratioLabel,
+                            videoQuality = videoQuality,
+                            videoBitrate = videoBitrate,
+                            flashAllowed = flashAllowed,
+                            hasActiveFlash = hasActiveFlash,
+                            onToggleAspectRatio = {
+                                onHaptic(HapticFeedbackType.TextHandleMove)
+                                onToggleAspectRatio()
+                            },
+                            onCycleVideoQuality = {
+                                onHaptic(HapticFeedbackType.TextHandleMove)
+                                onCycleVideoQuality()
+                            },
+                            onCycleVideoBitrate = {
+                                onHaptic(HapticFeedbackType.TextHandleMove)
+                                onCycleVideoBitrate()
+                            },
+                            onToggleGrid = {
+                                onHaptic(HapticFeedbackType.TextHandleMove)
+                                onToggleGrid()
+                            },
+                            onCycleTimer = {
+                                onHaptic(HapticFeedbackType.TextHandleMove)
+                                onCycleTimer()
+                            },
+                            onCycleFlash = {
+                                onHaptic(HapticFeedbackType.TextHandleMove)
+                                onCycleFlash()
+                            }
+                        )
+                    }
                 }
+            }
+        }
+
+        // Compact floating banner when audio recording runs concurrently while in Photo/Video/Auto-Capture
+        if (audioState.isRecording && !isAudioMode && !isBursting) {
+            Spacer(modifier = Modifier.height(8.dp))
+            ConcurrentAudioStatusPill(
+                durationMs = audioState.durationMs,
+                isPaused = audioState.isPaused,
+                onJumpToAudio = onJumpToAudioMode,
+                onTogglePause = onToggleAudioPause,
+                onStop = onStopAudio
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuickAudioQualityPanel(
+    selected: AudioQualityOption,
+    onSelect: (AudioQualityOption) -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 10.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = CameraOverlayColors.GlassBgStrong,
+        border = BorderStroke(0.75.dp, CameraOverlayColors.GlassBorder)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AudioQualityOption.entries.forEach { option ->
+                QuickControlTile(
+                    icon = Icons.Rounded.GraphicEq,
+                    label = "${option.label} ${option.shortLabel}",
+                    active = selected == option,
+                    onClick = { onSelect(option) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConcurrentAudioStatusPill(
+    durationMs: Long,
+    isPaused: Boolean,
+    onJumpToAudio: () -> Unit,
+    onTogglePause: () -> Unit,
+    onStop: () -> Unit
+) {
+    VelumGlassPill(
+        color = CameraOverlayColors.GlassBgStrong,
+        borderColor = CameraOverlayColors.Crimson.copy(alpha = 0.65f)
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onJumpToAudio)
+                    .padding(horizontal = 2.dp, vertical = 4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isPaused) CameraOverlayColors.Amber else CameraOverlayColors.Crimson
+                        )
+                )
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = if (isPaused) {
+                        "录音暂停 · ${Formatters.formatDuration(durationMs)}"
+                    } else {
+                        "录音中 · ${Formatters.formatDuration(durationMs)}"
+                    },
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+            IconButton(
+                onClick = onTogglePause,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    imageVector = if (isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                    contentDescription = if (isPaused) "继续录音" else "暂停录音",
+                    tint = Color.White,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+            IconButton(
+                onClick = onStop,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Stop,
+                    contentDescription = "停止录音",
+                    tint = CameraOverlayColors.Crimson,
+                    modifier = Modifier.size(17.dp)
+                )
             }
         }
     }
@@ -488,7 +639,12 @@ internal fun DeckCircleActionButton(
 }
 
 @Composable
-private fun RecordingStatusPill(isPaused: Boolean, durationMs: Long) {
+private fun RecordingStatusPill(
+    isPaused: Boolean,
+    durationMs: Long,
+    activePrefix: String = "后台续录",
+    pausedPrefix: String = "已暂停"
+) {
     Surface(
         shape = RoundedCornerShape(VelumRadius.Pill),
         color = CameraOverlayColors.Crimson.copy(alpha = 0.92f)
@@ -506,9 +662,9 @@ private fun RecordingStatusPill(isPaused: Boolean, durationMs: Long) {
             )
             Text(
                 text = if (isPaused) {
-                    "已暂停 ${Formatters.formatDuration(durationMs)}"
+                    "$pausedPrefix ${Formatters.formatDuration(durationMs)}"
                 } else {
-                    "后台续录 · ${Formatters.formatDuration(durationMs)}"
+                    "$activePrefix · ${Formatters.formatDuration(durationMs)}"
                 },
                 color = Color.White,
                 style = MaterialTheme.typography.labelLarge,
@@ -717,10 +873,14 @@ internal fun ModeSwitcherPill(
 ) {
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        listOf(CaptureMode.PHOTO to "照片", CaptureMode.VIDEO to "视频").forEach { (item, label) ->
+        listOf(
+            CaptureMode.PHOTO to "照片",
+            CaptureMode.VIDEO to "视频",
+            CaptureMode.AUDIO to "录音"
+        ).forEach { (item, label) ->
             val selected = mode == item
             val textColor by animateColorAsState(
                 targetValue = if (selected) CameraOverlayColors.Amber else Color.White.copy(alpha = 0.62f),
@@ -740,7 +900,7 @@ internal fun ModeSwitcherPill(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) { onModeSelected(item) }
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Text(
                     text = label,
@@ -808,7 +968,7 @@ internal fun ShutterButton(
     val innerColor by animateColorAsState(
         targetValue = when {
             isCountingDown -> Color.White.copy(alpha = 0.22f)
-            mode == CaptureMode.VIDEO -> CameraOverlayColors.Crimson
+            mode == CaptureMode.VIDEO || mode == CaptureMode.AUDIO -> CameraOverlayColors.Crimson
             isBursting -> CameraOverlayColors.Amber
             else -> Color.White
         },
@@ -876,6 +1036,15 @@ internal fun ShutterButton(
                         fontWeight = FontWeight.Bold
                     )
                 }
+
+                mode == CaptureMode.AUDIO && !isRecording -> {
+                    Icon(
+                        imageVector = Icons.Rounded.Mic,
+                        contentDescription = "开始录音",
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
             }
         }
     }
@@ -910,20 +1079,33 @@ internal fun VaultThumbnailButton(
                 .border(1.5.dp, Color.White.copy(alpha = 0.32f), RoundedCornerShape(14.dp)),
             contentAlignment = Alignment.Center
         ) {
-            if (latestMedia != null) {
-                AsyncImage(
-                    model = File(latestMedia.filePath),
-                    contentDescription = "打开私有暗房",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.PhotoLibrary,
-                    contentDescription = "打开私有暗房",
-                    tint = Color.White.copy(alpha = 0.7f),
-                    modifier = Modifier.size(24.dp)
-                )
+            when {
+                latestMedia == null -> {
+                    Icon(
+                        imageVector = Icons.Rounded.PhotoLibrary,
+                        contentDescription = "打开私有暗房",
+                        tint = Color.White.copy(alpha = 0.7f),
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                latestMedia.mediaType == MediaType.AUDIO -> {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = "打开私有暗房",
+                        tint = CameraOverlayColors.Amber,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+
+                else -> {
+                    AsyncImage(
+                        model = File(latestMedia.filePath),
+                        contentDescription = "打开私有暗房",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
 

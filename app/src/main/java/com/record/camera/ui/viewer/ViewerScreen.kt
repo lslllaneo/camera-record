@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.BurstMode
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.record.camera.data.MediaExporter
 import com.record.camera.data.MediaItemEntity
 import com.record.camera.data.MediaRepository
 import com.record.camera.data.MediaType
@@ -175,6 +177,13 @@ fun ViewerScreen(
 
     val currentItem = visibleItems.getOrNull(pagerState.currentPage) ?: visibleItems.first()
 
+    // Always keep chrome visible when switching onto an audio item so scrubber & actions are ready
+    LaunchedEffect(currentItem.id) {
+        if (currentItem.mediaType == MediaType.AUDIO) {
+            showChrome = true
+        }
+    }
+
     val burstPositionLabel = remember(currentItem.id, visibleItems) {
         val gid = currentItem.burstGroupId ?: return@remember null
         val group = visibleItems.filter { it.burstGroupId == gid }.sortedBy { it.createdAt }
@@ -237,28 +246,47 @@ fun ViewerScreen(
         ) { page ->
             val item = visibleItems.getOrNull(page) ?: return@HorizontalPager
             val isCurrentPage = page == pagerState.currentPage
-            if (item.mediaType == MediaType.VIDEO) {
-                if (isCurrentPage) {
-                    ModernVideoPlayer(
-                        filePath = item.filePath,
-                        isActive = true,
-                        chromeVisible = showChrome,
-                        isMuted = isVideoMuted,
-                        playbackSpeed = videoPlaybackSpeed,
-                        controlsBridge = videoControlsBridge,
-                        onChromeVisibleChange = { showChrome = it },
-                        onSwipeDownDismiss = onBack
-                    )
-                } else {
-                    VideoPagePreview(filePath = item.filePath)
+            when (item.mediaType) {
+                MediaType.VIDEO -> {
+                    if (isCurrentPage) {
+                        ModernVideoPlayer(
+                            filePath = item.filePath,
+                            isActive = true,
+                            chromeVisible = showChrome,
+                            isMuted = isVideoMuted,
+                            playbackSpeed = videoPlaybackSpeed,
+                            controlsBridge = videoControlsBridge,
+                            onChromeVisibleChange = { showChrome = it },
+                            onSwipeDownDismiss = onBack
+                        )
+                    } else {
+                        VideoPagePreview(filePath = item.filePath)
+                    }
                 }
-            } else {
-                ZoomablePhotoPage(
-                    filePath = item.filePath,
-                    onSingleTap = { showChrome = !showChrome },
-                    onSwipeDownDismiss = onBack,
-                    onSwipeUpDiscard = { discardCurrentWithUndo(item) }
-                )
+
+                MediaType.AUDIO -> {
+                    if (isCurrentPage) {
+                        ModernAudioPlayer(
+                            item = item,
+                            isActive = true,
+                            playbackSpeed = videoPlaybackSpeed,
+                            controlsBridge = videoControlsBridge,
+                            onSwipeDownDismiss = onBack,
+                            onSwipeUpDiscard = { discardCurrentWithUndo(item) }
+                        )
+                    } else {
+                        AudioPagePreview(item = item)
+                    }
+                }
+
+                MediaType.PHOTO -> {
+                    ZoomablePhotoPage(
+                        filePath = item.filePath,
+                        onSingleTap = { showChrome = !showChrome },
+                        onSwipeDownDismiss = onBack,
+                        onSwipeUpDiscard = { discardCurrentWithUndo(item) }
+                    )
+                }
             }
         }
 
@@ -291,8 +319,13 @@ fun ViewerScreen(
                         style = MaterialTheme.typography.titleMedium,
                         color = chromeFg
                     )
+                    val mediaTypeLabel = when (currentItem.mediaType) {
+                        MediaType.VIDEO -> "视频"
+                        MediaType.AUDIO -> "录音"
+                        MediaType.PHOTO -> "照片"
+                    }
                     Text(
-                        text = "${pagerState.currentPage + 1}/${visibleItems.size} · ${if (currentItem.mediaType == MediaType.VIDEO) "视频" else "照片"} · ${Formatters.formatFileSize(currentItem.fileSizeBytes)}",
+                        text = "${pagerState.currentPage + 1}/${visibleItems.size} · $mediaTypeLabel · ${Formatters.formatFileSize(currentItem.fileSizeBytes)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = chromeSubtle
                     )
@@ -396,12 +429,13 @@ fun ViewerScreen(
                         .background(Brush.verticalGradient(colors = bottomDeckGradient))
                         .padding(top = 12.dp, bottom = 10.dp)
                 ) {
-                    // Video shows frameless modern scrubber above the shared media filmstrip
-                    if (currentItem.mediaType == MediaType.VIDEO) {
+                    // Video & Audio share the frameless modern scrubber above the media filmstrip
+                    if (currentItem.mediaType == MediaType.VIDEO || currentItem.mediaType == MediaType.AUDIO) {
                         ModernVideoControlBar(
                             bridge = videoControlsBridge,
-                            isMuted = isVideoMuted,
+                            isMuted = if (currentItem.mediaType == MediaType.VIDEO) isVideoMuted else false,
                             playbackSpeed = videoPlaybackSpeed,
+                            showMuteToggle = currentItem.mediaType == MediaType.VIDEO,
                             onToggleMute = { isVideoMuted = !isVideoMuted },
                             onCycleSpeed = {
                                 videoPlaybackSpeed = when {
@@ -447,21 +481,37 @@ fun ViewerScreen(
                                         scope.launch { pagerState.animateScrollToPage(index) }
                                     }
                             ) {
-                                AsyncImage(
-                                    model = File(thumb.filePath),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                                if (thumb.mediaType == MediaType.VIDEO) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.PlayArrow,
-                                        contentDescription = null,
-                                        tint = Color.White,
+                                if (thumb.mediaType == MediaType.AUDIO) {
+                                    Box(
                                         modifier = Modifier
-                                            .align(Alignment.Center)
-                                            .size(16.dp)
+                                            .fillMaxSize()
+                                            .background(CameraOverlayColors.SurfaceElevated),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.GraphicEq,
+                                            contentDescription = null,
+                                            tint = CameraOverlayColors.Amber,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                } else {
+                                    AsyncImage(
+                                        model = File(thumb.filePath),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
                                     )
+                                    if (thumb.mediaType == MediaType.VIDEO) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .size(16.dp)
+                                        )
+                                    }
                                 }
                                 if (thumb.isFavorite) {
                                     Box(
@@ -526,7 +576,11 @@ fun ViewerScreen(
                                 scope.launch {
                                     val result = repository.exportItems(listOf(currentItem), deleteAfterExport = false)
                                     val msg = if (result.succeeded > 0) {
-                                        "已导出至系统相册 (DCIM/Velum)"
+                                        if (currentItem.mediaType == MediaType.AUDIO) {
+                                            "已导出至系统录音 (${MediaExporter.audioExportRelativePath()})"
+                                        } else {
+                                            "已导出至系统相册 (DCIM/Velum)"
+                                        }
                                     } else {
                                         "导出失败，请重试"
                                     }
@@ -547,7 +601,11 @@ fun ViewerScreen(
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = if (currentItem.isExported) "再次导出" else "导出相册",
+                                text = when {
+                                    currentItem.isExported -> "再次导出"
+                                    currentItem.mediaType == MediaType.AUDIO -> "导出录音"
+                                    else -> "导出相册"
+                                },
                                 fontWeight = FontWeight.SemiBold
                             )
                         }

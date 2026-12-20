@@ -33,7 +33,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Cameraswitch
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Timelapse
@@ -66,6 +68,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.record.camera.VelumApplication
+import com.record.camera.camera.AudioRecordingManager
+import com.record.camera.camera.AudioRecordingService
 import com.record.camera.camera.AutoCaptureService
 import com.record.camera.camera.CameraSessionManager
 import com.record.camera.camera.CaptureMode
@@ -92,6 +96,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 fun CameraScreen(
     repository: MediaRepository,
     sessionManager: CameraSessionManager,
+    audioManager: AudioRecordingManager,
     volumeShutterEvents: SharedFlow<Unit> = remember { MutableSharedFlow() },
     onOpenGallery: () -> Unit
 ) {
@@ -107,12 +112,22 @@ fun CameraScreen(
 
     var hasCameraPermission by remember { mutableStateOf(context.hasCameraPermission()) }
     var hasAudioPermission by remember { mutableStateOf(context.hasAudioPermission()) }
+    var pendingAudioStartAfterGrant by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { result ->
         hasCameraPermission = result[Manifest.permission.CAMERA] == true || context.hasCameraPermission()
-        hasAudioPermission = result[Manifest.permission.RECORD_AUDIO] == true || context.hasAudioPermission()
+        val audioGranted = result[Manifest.permission.RECORD_AUDIO] == true || context.hasAudioPermission()
+        hasAudioPermission = audioGranted
+        if (pendingAudioStartAfterGrant) {
+            pendingAudioStartAfterGrant = false
+            if (audioGranted) {
+                audioManager.startBackgroundRecording()
+            } else {
+                audioManager.postStatusMessage("需要麦克风权限才能录音")
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -139,9 +154,10 @@ fun CameraScreen(
 
     CameraCaptureContent(
         sessionManager = sessionManager,
+        audioManager = audioManager,
         hasAudioPermission = hasAudioPermission,
         volumeShutterEvents = volumeShutterEvents,
-        onRequestAudioAndNotifyPermissions = {
+        onRequestAudioAndNotifyPermissions = { autoStartAudio ->
             val extraPerms = buildList {
                 if (!hasAudioPermission) add(Manifest.permission.RECORD_AUDIO)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -152,6 +168,9 @@ fun CameraScreen(
                 }
             }
             if (extraPerms.isNotEmpty()) {
+                if (autoStartAudio && !hasAudioPermission) {
+                    pendingAudioStartAfterGrant = true
+                }
                 permissionLauncher.launch(extraPerms.toTypedArray())
             }
         },
@@ -164,9 +183,10 @@ fun CameraScreen(
 @Composable
 private fun CameraCaptureContent(
     sessionManager: CameraSessionManager,
+    audioManager: AudioRecordingManager,
     hasAudioPermission: Boolean,
     volumeShutterEvents: SharedFlow<Unit>,
-    onRequestAudioAndNotifyPermissions: () -> Unit,
+    onRequestAudioAndNotifyPermissions: (autoStartAudio: Boolean) -> Unit,
     latestMedia: MediaItemEntity?,
     unexportedCount: Int,
     onOpenGallery: () -> Unit
@@ -178,6 +198,8 @@ private fun CameraCaptureContent(
     val appSettings = remember(context) { (context.applicationContext as VelumApplication).appSettings }
     val settings by appSettings.state.collectAsStateWithLifecycle()
     val state by sessionManager.state.collectAsStateWithLifecycle()
+    val audioState by audioManager.state.collectAsStateWithLifecycle()
+    val isAudioMode = state.captureMode == CaptureMode.AUDIO
 
     var showQuickDrawer by remember { mutableStateOf(false) }
     var showAutoCaptureSheet by remember { mutableStateOf(false) }
@@ -205,8 +227,8 @@ private fun CameraCaptureContent(
         }
     }
 
-    LaunchedEffect(state.isRecording, isBursting, state.isAutoCapturing) {
-        if (state.isRecording || isBursting || state.isAutoCapturing) {
+    LaunchedEffect(state.isRecording, audioState.isRecording, isBursting, state.isAutoCapturing, isAudioMode) {
+        if (state.isRecording || (isAudioMode && audioState.isRecording) || isBursting || state.isAutoCapturing) {
             showQuickDrawer = false
         }
     }
@@ -223,6 +245,7 @@ private fun CameraCaptureContent(
     }
 
     LaunchedEffect(
+        isAudioMode,
         state.lensFacing,
         state.aspectRatio,
         state.handbackTrigger,
@@ -230,8 +253,15 @@ private fun CameraCaptureContent(
         settings.videoQuality,
         settings.videoBitrate
     ) {
-        if (!state.isRecording && !state.isStartingRecording && !state.isAutoCapturing) {
-            sessionManager.bindForInteractivePreview(lifecycleOwner)
+        if (isAudioMode) {
+            if (!state.isRecording && !state.isStartingRecording && !state.isAutoCapturing) {
+                sessionManager.unbindInteractivePreview()
+            }
+        } else {
+            sessionManager.attachPreviewSurface(previewView.surfaceProvider)
+            if (!state.isRecording && !state.isStartingRecording && !state.isAutoCapturing) {
+                sessionManager.bindForInteractivePreview(lifecycleOwner)
+            }
         }
     }
 
@@ -240,7 +270,9 @@ private fun CameraCaptureContent(
             if (event == Lifecycle.Event.ON_RESUME) {
                 sessionManager.attachPreviewSurface(previewView.surfaceProvider)
                 val cur = sessionManager.state.value
-                if (!cur.isRecording && !cur.isStartingRecording && !cur.isAutoCapturing) {
+                if (cur.captureMode != CaptureMode.AUDIO &&
+                    !cur.isRecording && !cur.isStartingRecording && !cur.isAutoCapturing
+                ) {
                     sessionManager.reapplyHardwareSettings()
                 }
             }
@@ -253,6 +285,13 @@ private fun CameraCaptureContent(
         if (state.statusMessage != null) {
             delay(2200)
             sessionManager.clearStatusMessage()
+        }
+    }
+
+    LaunchedEffect(audioState.statusMessage) {
+        if (audioState.statusMessage != null) {
+            delay(2200)
+            audioManager.clearStatusMessage()
         }
     }
 
@@ -356,9 +395,32 @@ private fun CameraCaptureContent(
         burstKeepRunning.set(false)
     }
 
+    fun stopAudioRecordingNow() {
+        AudioRecordingService.requestStop(context)
+        if (!AudioRecordingService.isRunning) {
+            audioManager.stopRecording()
+        }
+    }
+
     fun onShutterSingleTap() {
         if (countdownRemaining > 0) {
             cancelCountdown()
+            return
+        }
+        if (state.captureMode == CaptureMode.AUDIO) {
+            if (audioState.isStarting) return
+            showQuickDrawer = false
+            performHaptic(HapticFeedbackType.LongPress)
+            if (audioState.isRecording) {
+                stopAudioRecordingNow()
+            } else if (state.isRecording || state.isStartingRecording) {
+                audioManager.postStatusMessage("录像进行中，请先停止录像")
+            } else if (!hasAudioPermission) {
+                onRequestAudioAndNotifyPermissions(true)
+            } else {
+                onRequestAudioAndNotifyPermissions(false)
+                audioManager.startBackgroundRecording()
+            }
             return
         }
         if (state.isAutoCapturing) {
@@ -371,8 +433,10 @@ private fun CameraCaptureContent(
             performHaptic(HapticFeedbackType.LongPress)
             if (state.isRecording) {
                 sessionManager.stopRecording()
+            } else if (audioState.isRecording || audioState.isStarting || AudioRecordingService.isRunning) {
+                sessionManager.postStatusMessage("录音进行中，请先停止录音")
             } else {
-                onRequestAudioAndNotifyPermissions()
+                onRequestAudioAndNotifyPermissions(false)
                 sessionManager.startBackgroundSafeRecording(hasAudioPermission)
             }
             return
@@ -438,52 +502,64 @@ private fun CameraCaptureContent(
         val frameTopPx = if (is4by3) ((screenH - targetFrameH) * 0.36f).coerceAtLeast(0f) else 0f
         val frameHeightPx = if (is4by3) targetFrameH else screenH
 
-        // 1. Live CameraX Viewfinder
-        AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+        // 1. Live CameraX Viewfinder (or Obsidian Audio Stage in AUDIO mode)
+        if (!isAudioMode) {
+            AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
 
-        // 2. True 4:3 Framing Mask + Hairline Border
-        FramingAspectMask(is4by3 = is4by3, frameTopPx = frameTopPx, targetFrameH = targetFrameH)
+            // 2. True 4:3 Framing Mask + Hairline Border
+            FramingAspectMask(is4by3 = is4by3, frameTopPx = frameTopPx, targetFrameH = targetFrameH)
 
-        // 3. Rule-of-thirds Grid Overlay
-        if (state.showGrid) {
-            RuleOfThirdsGrid(topPx = frameTopPx, heightPx = frameHeightPx, modifier = Modifier.fillMaxSize())
-        }
+            // 3. Rule-of-thirds Grid Overlay
+            if (state.showGrid) {
+                RuleOfThirdsGrid(topPx = frameTopPx, heightPx = frameHeightPx, modifier = Modifier.fillMaxSize())
+            }
 
-        // 4. Shutter Flash Feedback
-        AnimatedVisibility(
-            visible = showShutterFlash,
-            enter = fadeIn(tween(35)),
-            exit = fadeOut(tween(130))
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.62f))
+            // 4. Shutter Flash Feedback
+            AnimatedVisibility(
+                visible = showShutterFlash,
+                enter = fadeIn(tween(35)),
+                exit = fadeOut(tween(130))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.62f))
+                )
+            }
+
+            // 5. Animated Tap-to-Focus Reticle + Inline Vertical EV Bar
+            focusPoint?.let { pt ->
+                InlineFocusExposureOverlay(
+                    point = pt,
+                    triggerId = focusTriggerId,
+                    exposureIndex = state.desiredExposureIndex,
+                    exposureRange = state.exposureRange,
+                    isAdjustingExposure = isAdjustingExposure,
+                    screenWidthPx = screenW,
+                    screenHeightPx = screenH
+                )
+            }
+
+            // 6. Countdown Overlay
+            CountdownOverlay(countdownRemaining = countdownRemaining)
+        } else {
+            AudioRecorderStage(
+                audioState = audioState,
+                audioQuality = settings.audioQuality,
+                canSwipeToVideo = !state.isRecording && !state.isStartingRecording && !isBursting && countdownRemaining == 0,
+                onSwipeToVideo = { switchCaptureMode(CaptureMode.VIDEO) },
+                onTapBackground = { showQuickDrawer = false }
             )
         }
-
-        // 5. Animated Tap-to-Focus Reticle + Inline Vertical EV Bar
-        focusPoint?.let { pt ->
-            InlineFocusExposureOverlay(
-                point = pt,
-                triggerId = focusTriggerId,
-                exposureIndex = state.desiredExposureIndex,
-                exposureRange = state.exposureRange,
-                isAdjustingExposure = isAdjustingExposure,
-                screenWidthPx = screenW,
-                screenHeightPx = screenH
-            )
-        }
-
-        // 6. Countdown Overlay
-        CountdownOverlay(countdownRemaining = countdownRemaining)
 
         // 7. Top Bar + Expandable Quick Parameter Drawer
         CameraTopBar(
             state = state,
+            audioState = audioState,
             flashAllowed = settings.flashAllowed,
             videoQuality = settings.videoQuality,
             videoBitrate = settings.videoBitrate,
+            audioQuality = settings.audioQuality,
             isBursting = isBursting,
             burstCount = burstCount,
             showQuickDrawer = showQuickDrawer,
@@ -495,28 +571,37 @@ private fun CameraCaptureContent(
             onToggleAspectRatio = { sessionManager.toggleAspectRatio() },
             onCycleVideoQuality = { appSettings.setVideoQuality(settings.videoQuality.next()) },
             onCycleVideoBitrate = { appSettings.setVideoBitrate(settings.videoBitrate.next()) },
+            onSelectAudioQuality = { option ->
+                appSettings.setAudioQuality(option)
+                showQuickDrawer = false
+            },
             onToggleGrid = { sessionManager.toggleGrid() },
             onCycleTimer = { sessionManager.cycleTimerOption() },
             onCycleFlash = { sessionManager.cycleFlashMode() },
             onToggleAutoCapturePause = { AutoCaptureService.togglePause(context) },
             onStopAutoCapture = { AutoCaptureService.requestStop(context) },
+            onToggleAudioPause = { AudioRecordingService.togglePause(context) },
+            onStopAudio = { stopAudioRecordingNow() },
+            onJumpToAudioMode = { switchCaptureMode(CaptureMode.AUDIO) },
             onHaptic = performHaptic,
             modifier = Modifier.align(Alignment.TopCenter)
         )
 
         // 8. Transient Status Pill Toast
+        val activeStatusToast = audioState.statusMessage ?: state.statusMessage
+        val toastTopPadding = if (audioState.isRecording && !isAudioMode) 114.dp else 66.dp
         AnimatedVisibility(
-            visible = state.statusMessage != null && !isBursting && !showQuickDrawer,
+            visible = activeStatusToast != null && !isBursting && !showQuickDrawer,
             enter = fadeIn(tween(160)),
             exit = fadeOut(tween(160)),
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
-                .padding(top = 66.dp)
+                .padding(top = toastTopPadding)
         ) {
             VelumGlassPill(color = CameraOverlayColors.GlassBgStrong) {
                 Text(
-                    text = state.statusMessage.orEmpty(),
+                    text = activeStatusToast.orEmpty(),
                     color = Color.White,
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
@@ -538,16 +623,20 @@ private fun CameraCaptureContent(
                 .padding(bottom = 18.dp, top = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            InteractiveZoomBar(
-                currentZoom = state.currentZoomRatio,
-                minZoom = state.minZoomRatio,
-                maxZoom = state.maxZoomRatio,
-                onSelectZoom = { target ->
-                    performHaptic(HapticFeedbackType.TextHandleMove)
-                    sessionManager.setUserZoomRatio(target)
-                },
-                onScrubZoom = { sessionManager.setUserZoomRatio(it) }
-            )
+            if (!isAudioMode) {
+                InteractiveZoomBar(
+                    currentZoom = state.currentZoomRatio,
+                    minZoom = state.minZoomRatio,
+                    maxZoom = state.maxZoomRatio,
+                    onSelectZoom = { target ->
+                        performHaptic(HapticFeedbackType.TextHandleMove)
+                        sessionManager.setUserZoomRatio(target)
+                    },
+                    onScrubZoom = { sessionManager.setUserZoomRatio(it) }
+                )
+            } else {
+                Spacer(modifier = Modifier.height(34.dp))
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
 
@@ -555,7 +644,7 @@ private fun CameraCaptureContent(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 36.dp)
+                        .padding(horizontal = 24.dp)
                 ) {
                     TopCircleGlassButton(
                         icon = Icons.Rounded.Timelapse,
@@ -589,6 +678,8 @@ private fun CameraCaptureContent(
 
             Spacer(modifier = Modifier.height(14.dp))
 
+            val isActiveShutterRecording = if (isAudioMode) audioState.isRecording else state.isRecording
+
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -596,24 +687,37 @@ private fun CameraCaptureContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                if (!state.isRecording) {
-                    VaultThumbnailButton(
-                        latestMedia = latestMedia,
-                        unexportedCount = unexportedCount,
-                        onClick = { if (!isBursting && !state.isStartingRecording) onOpenGallery() }
-                    )
-                } else {
-                    DeckCircleActionButton(
-                        icon = if (state.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
-                        contentDescription = if (state.isPaused) "继续录制" else "暂停录制",
-                        tint = Color.White,
-                        onClick = { sessionManager.togglePauseRecording() }
-                    )
+                when {
+                    state.isRecording -> {
+                        DeckCircleActionButton(
+                            icon = if (state.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                            contentDescription = if (state.isPaused) "继续录制" else "暂停录制",
+                            tint = Color.White,
+                            onClick = { sessionManager.togglePauseRecording() }
+                        )
+                    }
+
+                    isAudioMode && audioState.isRecording -> {
+                        DeckCircleActionButton(
+                            icon = if (audioState.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                            contentDescription = if (audioState.isPaused) "继续录音" else "暂停录音",
+                            tint = Color.White,
+                            onClick = { AudioRecordingService.togglePause(context) }
+                        )
+                    }
+
+                    else -> {
+                        VaultThumbnailButton(
+                            latestMedia = latestMedia,
+                            unexportedCount = unexportedCount,
+                            onClick = { if (!isBursting && !state.isStartingRecording) onOpenGallery() }
+                        )
+                    }
                 }
 
                 ShutterButton(
                     mode = state.captureMode,
-                    isRecording = state.isRecording,
+                    isRecording = isActiveShutterRecording,
                     isBursting = isBursting,
                     isCountingDown = countdownRemaining > 0,
                     burstCount = burstCount,
@@ -627,26 +731,57 @@ private fun CameraCaptureContent(
                     onBurstStop = { currentOnBurstStop() }
                 )
 
-                if (state.isRecording) {
-                    DeckCircleActionButton(
-                        icon = if (state.torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                        contentDescription = "补光灯",
-                        tint = if (state.torchEnabled) CameraOverlayColors.Amber else Color.White,
-                        onClick = { sessionManager.cycleFlashMode() }
-                    )
-                } else {
-                    val animatedRotation by animateFloatAsState(
-                        targetValue = flipRotation,
-                        animationSpec = VelumMotion.snappySpring(),
-                        label = "flipRotation"
-                    )
-                    DeckCircleActionButton(
-                        icon = Icons.Rounded.Cameraswitch,
-                        contentDescription = "切换镜头",
-                        tint = if (isBursting) Color.White.copy(alpha = 0.35f) else Color.White,
-                        iconRotation = animatedRotation,
-                        onClick = { triggerFlipLens() }
-                    )
+                when {
+                    state.isRecording -> {
+                        DeckCircleActionButton(
+                            icon = if (state.torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                            contentDescription = "补光灯",
+                            tint = if (state.torchEnabled) CameraOverlayColors.Amber else Color.White,
+                            onClick = { sessionManager.cycleFlashMode() }
+                        )
+                    }
+
+                    isAudioMode && audioState.isRecording -> {
+                        DeckCircleActionButton(
+                            icon = Icons.Rounded.PhotoCamera,
+                            contentDescription = "边录边拍",
+                            tint = Color.White,
+                            onClick = { switchCaptureMode(CaptureMode.PHOTO) }
+                        )
+                    }
+
+                    isAudioMode -> {
+                        DeckCircleActionButton(
+                            icon = Icons.Rounded.GraphicEq,
+                            contentDescription = "切换录音音质",
+                            tint = if (settings.audioQuality != com.record.camera.data.AudioQualityOption.HIGH) {
+                                CameraOverlayColors.Amber
+                            } else {
+                                Color.White
+                            },
+                            onClick = {
+                                performHaptic(HapticFeedbackType.TextHandleMove)
+                                val next = settings.audioQuality.next()
+                                appSettings.setAudioQuality(next)
+                                audioManager.postStatusMessage("录音音质：${next.label} (${next.shortLabel})")
+                            }
+                        )
+                    }
+
+                    else -> {
+                        val animatedRotation by animateFloatAsState(
+                            targetValue = flipRotation,
+                            animationSpec = VelumMotion.snappySpring(),
+                            label = "flipRotation"
+                        )
+                        DeckCircleActionButton(
+                            icon = Icons.Rounded.Cameraswitch,
+                            contentDescription = "切换镜头",
+                            tint = if (isBursting) Color.White.copy(alpha = 0.35f) else Color.White,
+                            iconRotation = animatedRotation,
+                            onClick = { triggerFlipLens() }
+                        )
+                    }
                 }
             }
         }
@@ -681,6 +816,7 @@ private fun CameraCaptureContent(
                 onPhotoQualityChange = { appSettings.setPhotoQuality(it) },
                 onVideoQualityChange = { appSettings.setVideoQuality(it) },
                 onVideoBitrateChange = { appSettings.setVideoBitrate(it) },
+                onAudioQualityChange = { appSettings.setAudioQuality(it) },
                 onFlashAllowedChange = { allowed ->
                     appSettings.setFlashAllowed(allowed)
                     if (!allowed) sessionManager.forceDisableFlash()

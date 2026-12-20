@@ -25,6 +25,18 @@
     </shortcut>
 
     <shortcut
+        android:shortcutId="toggle_audio_recording"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_audio"
+        android:shortcutShortLabel="@string/shortcut_audio_short"
+        android:shortcutLongLabel="@string/shortcut_audio_long">
+        <intent
+            android:action="com.record.camera.action.TOGGLE_AUDIO_RECORDING"
+            android:targetPackage="com.llaneo.camera"
+            android:targetClass="com.record.camera.ShortcutDispatchActivity" />
+    </shortcut>
+
+    <shortcut
         android:shortcutId="toggle_floating_camera"
         android:enabled="true"
         android:icon="@drawable/ic_shortcut_floating_camera"

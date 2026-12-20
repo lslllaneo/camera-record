@@ -199,12 +199,26 @@ internal fun BindViewfinderGestures(
                             onEvRef(target)
                         }
                     } else if (dragMode == 2 && !modeSwipedInGesture) {
-                        if (dx < -swipeModeThresholdPx && captureModeRef == CaptureMode.PHOTO) {
-                            modeSwipedInGesture = true
-                            onSwitchModeRef(CaptureMode.VIDEO)
-                        } else if (dx > swipeModeThresholdPx && captureModeRef == CaptureMode.VIDEO) {
-                            modeSwipedInGesture = true
-                            onSwitchModeRef(CaptureMode.PHOTO)
+                        if (dx < -swipeModeThresholdPx) {
+                            val next = when (captureModeRef) {
+                                CaptureMode.PHOTO -> CaptureMode.VIDEO
+                                CaptureMode.VIDEO -> CaptureMode.AUDIO
+                                CaptureMode.AUDIO -> null
+                            }
+                            if (next != null) {
+                                modeSwipedInGesture = true
+                                onSwitchModeRef(next)
+                            }
+                        } else if (dx > swipeModeThresholdPx) {
+                            val prev = when (captureModeRef) {
+                                CaptureMode.AUDIO -> CaptureMode.VIDEO
+                                CaptureMode.VIDEO -> CaptureMode.PHOTO
+                                CaptureMode.PHOTO -> null
+                            }
+                            if (prev != null) {
+                                modeSwipedInGesture = true
+                                onSwitchModeRef(prev)
+                            }
                         }
                     }
                 }

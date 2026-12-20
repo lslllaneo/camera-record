@@ -47,10 +47,21 @@ class ShortcutDispatchActivity : Activity() {
 
     private fun dispatch(intent: Intent?) {
         finisher.clear()
-        val sessionManager = (application as VelumApplication).cameraSessionManager
+        val app = application as VelumApplication
+        val sessionManager = app.cameraSessionManager
+        val audioManager = app.audioRecordingManager
         val result = when (intent?.action) {
             ACTION_TOGGLE_AUTO_CAPTURE -> CameraServiceCoordinator.toggleAutoCapture(this, sessionManager)
-            ACTION_TOGGLE_BACKGROUND_RECORDING -> CameraServiceCoordinator.toggleBackgroundRecording(this, sessionManager)
+            ACTION_TOGGLE_BACKGROUND_RECORDING -> CameraServiceCoordinator.toggleBackgroundRecording(
+                this,
+                sessionManager,
+                audioManager
+            )
+            ACTION_TOGGLE_AUDIO_RECORDING -> CameraServiceCoordinator.toggleBackgroundAudioRecording(
+                this,
+                sessionManager,
+                audioManager
+            )
             ACTION_TOGGLE_FLOATING_CAMERA -> CameraServiceCoordinator.toggleFloatingCamera(this, sessionManager)
             else -> {
                 finisher.finishNow()
@@ -66,6 +77,12 @@ class ShortcutDispatchActivity : Activity() {
             is ServiceToggleResult.Started -> finisher.finishOnceForegrounded(result.isForegrounded)
             ServiceToggleResult.NeedCameraPermission -> {
                 showShortToast("需相机权限")
+                openMainApp()
+                finisher.finishNow()
+            }
+
+            ServiceToggleResult.NeedAudioPermission -> {
+                showShortToast("需麦克风权限")
                 openMainApp()
                 finisher.finishNow()
             }
@@ -86,6 +103,7 @@ class ShortcutDispatchActivity : Activity() {
     companion object {
         const val ACTION_TOGGLE_AUTO_CAPTURE = "com.record.camera.action.TOGGLE_AUTO_CAPTURE"
         const val ACTION_TOGGLE_BACKGROUND_RECORDING = "com.record.camera.action.TOGGLE_BACKGROUND_RECORDING"
+        const val ACTION_TOGGLE_AUDIO_RECORDING = "com.record.camera.action.TOGGLE_AUDIO_RECORDING"
         const val ACTION_TOGGLE_FLOATING_CAMERA = "com.record.camera.action.TOGGLE_FLOATING_CAMERA"
     }
 }

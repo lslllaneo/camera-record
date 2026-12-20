@@ -409,7 +409,7 @@ class FloatingCameraService : LifecycleService() {
             handler = handler,
             canStartBurst = {
                 val state = sessionManager.state.value
-                state.captureMode == CaptureMode.PHOTO && !state.isRecording && !state.isStartingRecording
+                state.captureMode != CaptureMode.VIDEO && !state.isRecording && !state.isStartingRecording
             },
             onPressDown = {
                 haptics.uiTap()
@@ -559,6 +559,11 @@ class FloatingCameraService : LifecycleService() {
     }
 
     private fun startVideoCapture(silent: Boolean) {
+        if (AudioRecordingService.isRunning) {
+            haptics.error()
+            if (!silent) showShortToast("录音进行中，请先停止录音")
+            return
+        }
         cancelIdleCameraRelease()
         ensureCameraBound { ready ->
             if (!ready) {
@@ -609,7 +614,7 @@ class FloatingCameraService : LifecycleService() {
             return
         }
         sessionManager.setCaptureMode(
-            if (state.captureMode == CaptureMode.PHOTO) CaptureMode.VIDEO else CaptureMode.PHOTO
+            if (state.captureMode == CaptureMode.VIDEO) CaptureMode.PHOTO else CaptureMode.VIDEO
         )
         render(sessionManager.state.value)
     }
@@ -687,7 +692,7 @@ class FloatingCameraService : LifecycleService() {
     private fun startBurst(silent: Boolean) {
         if (isBursting) return
         val state = sessionManager.state.value
-        if (state.captureMode != CaptureMode.PHOTO || state.isRecording || state.isStartingRecording) return
+        if (state.captureMode == CaptureMode.VIDEO || state.isRecording || state.isStartingRecording) return
 
         cancelIdleCameraRelease()
         isBursting = true

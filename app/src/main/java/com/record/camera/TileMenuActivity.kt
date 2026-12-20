@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.record.camera.camera.AudioRecordingService
 import com.record.camera.camera.AutoCaptureService
 import com.record.camera.camera.CameraServiceCoordinator
 import com.record.camera.camera.QuickSettingsTiles
@@ -60,10 +61,12 @@ class TileMenuActivity : ComponentActivity() {
 
         val app = application as VelumApplication
         val sessionManager = app.cameraSessionManager
+        val audioManager = app.audioRecordingManager
 
         setContent {
             val appSettingsState by app.appSettings.state.collectAsStateWithLifecycle()
             val sessionState by sessionManager.state.collectAsStateWithLifecycle()
+            val audioState by audioManager.state.collectAsStateWithLifecycle()
             val isDark = appSettingsState.themeMode.isDarkTheme(isSystemInDarkTheme())
 
             LaunchedEffect(Unit) {
@@ -75,7 +78,7 @@ class TileMenuActivity : ComponentActivity() {
                 val hidden by scrimHiddenState
 
                 if (!hidden) {
-                    val status = CameraServiceCoordinator.queryStatus(sessionManager)
+                    val status = CameraServiceCoordinator.queryStatus(sessionManager, audioManager)
 
                     TileControlSheet(
                         visible = visible,
@@ -87,16 +90,26 @@ class TileMenuActivity : ComponentActivity() {
                         recRunning = status.recording,
                         recPaused = sessionState.isPaused,
                         recDurationMs = sessionState.recordingDurationMs,
+                        audioRunning = status.audioRecording,
+                        audioPaused = audioState.isPaused,
+                        audioDurationMs = audioState.durationMs,
+                        audioQualityShortLabel = appSettingsState.audioQuality.shortLabel,
                         floatRunning = status.floating,
                         onDismiss = { dismissAnimated() },
                         onAutoCaptureClick = { runActionOnce { handleAutoCaptureClick() } },
                         onBackgroundRecordingClick = { runActionOnce { handleBackgroundRecordingClick() } },
+                        onBackgroundAudioClick = { runActionOnce { handleBackgroundAudioClick() } },
                         onFloatingCameraClick = { runActionOnce { handleFloatingCameraClick() } },
                         onOpenMainAppClick = { runActionOnce { openMainAppWithUnlockIfNeeded() } },
-                        onTogglePauseActive = {
+                        onTogglePauseCameraTask = {
                             when {
                                 status.recording -> sessionManager.togglePauseRecording()
                                 status.autoCapturing -> AutoCaptureService.togglePause(this@TileMenuActivity)
+                            }
+                        },
+                        onTogglePauseAudio = {
+                            if (status.audioRecording) {
+                                AudioRecordingService.togglePause(this@TileMenuActivity)
                             }
                         }
                     )
@@ -144,10 +157,24 @@ class TileMenuActivity : ComponentActivity() {
     }
 
     private fun handleBackgroundRecordingClick() {
-        val sessionManager = (application as VelumApplication).cameraSessionManager
+        val app = application as VelumApplication
         val result = CameraServiceCoordinator.toggleBackgroundRecording(
             context = this,
-            sessionManager = sessionManager,
+            sessionManager = app.cameraSessionManager,
+            audioManager = app.audioRecordingManager,
+            audioBlockedMessage = "录音进行中，请先停止录音",
+            onBeforeStart = { hideCardImmediately() }
+        )
+        handleToggleResult(result, unlockBeforeMainApp = true)
+    }
+
+    private fun handleBackgroundAudioClick() {
+        val app = application as VelumApplication
+        val result = CameraServiceCoordinator.toggleBackgroundAudioRecording(
+            context = this,
+            sessionManager = app.cameraSessionManager,
+            audioManager = app.audioRecordingManager,
+            recordingBlockedMessage = "录像进行中，请先停止录像",
             onBeforeStart = { hideCardImmediately() }
         )
         handleToggleResult(result, unlockBeforeMainApp = true)
@@ -184,6 +211,16 @@ class TileMenuActivity : ComponentActivity() {
 
             ServiceToggleResult.NeedCameraPermission -> {
                 showShortToast("需相机权限")
+                if (unlockBeforeMainApp) {
+                    openMainAppWithUnlockIfNeeded()
+                } else {
+                    openMainApp()
+                    finisher.finishNow()
+                }
+            }
+
+            ServiceToggleResult.NeedAudioPermission -> {
+                showShortToast("需麦克风权限")
                 if (unlockBeforeMainApp) {
                     openMainAppWithUnlockIfNeeded()
                 } else {

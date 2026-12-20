@@ -44,6 +44,11 @@ class MediaRepository(
         return File(vaultDir, "VID_$stamp.mp4")
     }
 
+    fun createAudioFile(): File {
+        val stamp = synchronized(fileNameFormatter) { fileNameFormatter.format(Date()) }
+        return File(vaultDir, "AUD_$stamp.m4a")
+    }
+
     suspend fun registerCapturedPhoto(
         file: File,
         burstGroupId: String? = null
@@ -69,6 +74,21 @@ class MediaRepository(
                 filePath = file.absolutePath,
                 fileName = file.name,
                 mediaType = MediaType.VIDEO,
+                createdAt = now,
+                durationMs = durationMs,
+                fileSizeBytes = file.length()
+            )
+            val id = dao.insert(entity)
+            entity.copy(id = id)
+        }
+
+    suspend fun registerCapturedAudio(file: File, durationMs: Long): MediaItemEntity =
+        withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val entity = MediaItemEntity(
+                filePath = file.absolutePath,
+                fileName = file.name,
+                mediaType = MediaType.AUDIO,
                 createdAt = now,
                 durationMs = durationMs,
                 fileSizeBytes = file.length()

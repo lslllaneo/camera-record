@@ -75,6 +75,7 @@ class MainActivity : ComponentActivity() {
         val app = application as VelumApplication
         val repository = app.repository
         val sessionManager = app.cameraSessionManager
+        val audioManager = app.audioRecordingManager
 
         setContent {
             val appSettingsState by app.appSettings.state.collectAsStateWithLifecycle()
@@ -118,6 +119,7 @@ class MainActivity : ComponentActivity() {
                         CameraScreen(
                             repository = repository,
                             sessionManager = sessionManager,
+                            audioManager = audioManager,
                             volumeShutterEvents = volumeShutterEvents,
                             onOpenGallery = {
                                 navController.navigate("gallery")

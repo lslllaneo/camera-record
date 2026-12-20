@@ -624,6 +624,7 @@ internal fun ModernVideoControlBar(
     playbackSpeed: Float,
     onToggleMute: () -> Unit,
     onCycleSpeed: () -> Unit,
+    showMuteToggle: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val performHaptic = rememberVelumHaptic()
@@ -727,41 +728,43 @@ internal fun ModernVideoControlBar(
                     )
                 }
 
-                // Generous Mute / Audio Pill with clear icon + text
-                Surface(
-                    onClick = {
-                        performHaptic(HapticFeedbackType.TextHandleMove)
-                        onToggleMute()
-                    },
-                    shape = RoundedCornerShape(VelumRadius.Pill),
-                    color = if (isMuted) CameraOverlayColors.AmberSoft else Color.White.copy(alpha = 0.14f),
-                    border = BorderStroke(
-                        0.75.dp,
-                        if (isMuted) CameraOverlayColors.Amber.copy(alpha = 0.6f)
-                        else Color.White.copy(alpha = 0.16f)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                // Generous Mute / Audio Pill with clear icon + text (shown for video)
+                if (showMuteToggle) {
+                    Surface(
+                        onClick = {
+                            performHaptic(HapticFeedbackType.TextHandleMove)
+                            onToggleMute()
+                        },
+                        shape = RoundedCornerShape(VelumRadius.Pill),
+                        color = if (isMuted) CameraOverlayColors.AmberSoft else Color.White.copy(alpha = 0.14f),
+                        border = BorderStroke(
+                            0.75.dp,
+                            if (isMuted) CameraOverlayColors.Amber.copy(alpha = 0.6f)
+                            else Color.White.copy(alpha = 0.16f)
+                        )
                     ) {
-                        Icon(
-                            imageVector = if (isMuted) {
-                                Icons.AutoMirrored.Rounded.VolumeOff
-                            } else {
-                                Icons.AutoMirrored.Rounded.VolumeUp
-                            },
-                            contentDescription = if (isMuted) "取消静音" else "静音",
-                            tint = if (isMuted) CameraOverlayColors.Amber else Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (isMuted) "静音" else "有声",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (isMuted) CameraOverlayColors.Amber else Color.White,
-                            fontWeight = FontWeight.Medium
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isMuted) {
+                                    Icons.AutoMirrored.Rounded.VolumeOff
+                                } else {
+                                    Icons.AutoMirrored.Rounded.VolumeUp
+                                },
+                                contentDescription = if (isMuted) "取消静音" else "静音",
+                                tint = if (isMuted) CameraOverlayColors.Amber else Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (isMuted) "静音" else "有声",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (isMuted) CameraOverlayColors.Amber else Color.White,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
                     }
                 }
             }

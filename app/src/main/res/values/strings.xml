@@ -5,6 +5,8 @@
     <string name="shortcut_auto_capture_long">盲拍</string>
     <string name="shortcut_recording_short">后台录像</string>
     <string name="shortcut_recording_long">后台录像</string>
+    <string name="shortcut_audio_short">后台录音</string>
+    <string name="shortcut_audio_long">后台录音</string>
     <string name="shortcut_floating_camera_short">悬浮窗</string>
     <string name="shortcut_floating_camera_long">悬浮窗</string>
     <string name="tile_velum">Velum</string>
