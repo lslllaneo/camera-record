@@ -59,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.record.camera.camera.FloatingKeyAccessibilityService
 import com.record.camera.data.AppSettingsState
 import com.record.camera.data.AudioQualityOption
 import com.record.camera.data.PhotoQualityOption
@@ -333,9 +334,11 @@ internal fun CameraSettingsSheet(
     onFlashAllowedChange: (Boolean) -> Unit,
     onHapticsEnabledChange: (Boolean) -> Unit,
     onVolumeKeyShutterChange: (Boolean) -> Unit,
+    onFloatingVolumeKeyShortcutChange: (Boolean) -> Unit,
     onOpenAutoCaptureConfig: () -> Unit,
     onRequestAddQuickTile: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val colors = MaterialTheme.colorScheme
     val extra = VelumThemeTokens.extra
@@ -617,6 +620,21 @@ internal fun CameraSettingsSheet(
                         subtitle = "在取景页按音量加/减键可快速拍照或启停录像",
                         checked = settings.volumeKeyShutter,
                         onCheckedChange = onVolumeKeyShutterChange
+                    )
+
+                    HorizontalDivider(color = extra.borderSubtle, thickness = 0.5.dp)
+
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.PhotoCamera,
+                        title = "悬浮窗音量键快捷操作",
+                        subtitle = "悬浮窗运行时：双击音量下键盲拍/启停录像，同时按音量+/-退出应用（需在无障碍中启用 Velum）",
+                        checked = settings.floatingVolumeKeyShortcut,
+                        onCheckedChange = { enabled ->
+                            onFloatingVolumeKeyShortcutChange(enabled)
+                            if (enabled && !FloatingKeyAccessibilityService.isEnabled(context)) {
+                                FloatingKeyAccessibilityService.openSettings(context)
+                            }
+                        }
                     )
                 }
             }

@@ -33,6 +33,7 @@ import com.record.camera.ui.theme.VelumTheme
 import com.record.camera.ui.viewer.ViewerScreen
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import java.lang.ref.WeakReference
 
 class MainActivity : ComponentActivity() {
 
@@ -69,6 +70,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activityRef = WeakReference(this)
 
         enableEdgeToEdge()
 
@@ -177,6 +179,21 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onDestroy() {
+        if (activityRef?.get() === this) activityRef = null
+        super.onDestroy()
+    }
+
+    companion object {
+        @Volatile
+        private var activityRef: WeakReference<MainActivity>? = null
+
+        /** Finishes and removes the app task when exiting via the floating-window shortcut. */
+        fun finishTaskIfAlive() {
+            activityRef?.get()?.finishAndRemoveTask()
         }
     }
 }

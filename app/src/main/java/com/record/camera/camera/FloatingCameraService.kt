@@ -5,10 +5,13 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
@@ -16,6 +19,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
+import com.record.camera.MainActivity
 import com.record.camera.R
 import com.record.camera.VelumApplication
 import com.record.camera.util.Formatters
@@ -48,6 +52,7 @@ class FloatingCameraService : LifecycleService() {
 
     private lateinit var windowManager: WindowManager
     private lateinit var notificationManager: NotificationManager
+    private lateinit var audioManager: AudioManager
     private lateinit var prefs: FloatingCameraPrefs
     private lateinit var haptics: FloatingHaptics
     private lateinit var windowLayout: FloatingWindowLayout
@@ -73,6 +78,17 @@ class FloatingCameraService : LifecycleService() {
     private var isCameraBinding = false
     private val pendingCameraActions = mutableListOf<(Boolean) -> Unit>()
 
+    private var volumeKeyShortcutEnabled = false
+    private var volumeDownHeld = false
+    private var volumeDownPressedAt = 0L
+    private var volumeAwaitingSecondDown = false
+    private var volumeDownFirstPressedAt = 0L
+    private var volumeUpHeld = false
+    private var volumeUpPressedAt = 0L
+    private var volumeUpAdjusted = false
+    private var volumeChordActive = false
+    private var pendingVolumeUpAdjustRunnable: Runnable? = null
+    private var pendingExitApp = false
     private var pendingTeardown = false
     private var teardownCompleted = false
     private var startedForeground = false
@@ -82,8 +98,10 @@ class FloatingCameraService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         notificationManager = getSystemService(NotificationManager::class.java)
+        audioManager = getSystemService(AudioManager::class.java)
         prefs = FloatingCameraPrefs(this)
         haptics = FloatingHaptics(this)
         windowLayout = FloatingWindowLayout(this, windowManager, prefs)
@@ -133,6 +151,7 @@ class FloatingCameraService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
         handler.removeCallbacksAndMessages(null)
         windowLayout.cancelAnimations()
         burstJob?.cancel()
@@ -178,6 +197,12 @@ class FloatingCameraService : LifecycleService() {
         isStealthMode = true
         dockSide = prefs.dockSide
         isLargePanel = prefs.isLargePanel
+        val shortcutSetting = app.appSettings.state.value.floatingVolumeKeyShortcut
+        val accessibilityReady = FloatingKeyAccessibilityService.isEnabled(this)
+        volumeKeyShortcutEnabled = shortcutSetting && accessibilityReady
+        if (shortcutSetting && !accessibilityReady) {
+            showShortToast("音量键快捷操作需在系统设置 > 无障碍中开启 “Velum 音量键快捷操作”")
+        }
 
         startForegroundNow()
         buildOverlayViews()
@@ -309,7 +334,8 @@ class FloatingCameraService : LifecycleService() {
             pulseStealthLine(FloatingOverlayViews.COLOR_WHITE, peakAlpha = 0.95f, settleMs = settleMs)
             if (!prefs.hasShownStealthHint) {
                 prefs.hasShownStealthHint = true
-                showShortToast("右侧边缘条已就绪：向内滑展开 · 单击盲拍 · 长按连拍")
+                val shortcutHint = if (volumeKeyShortcutEnabled) " · 双击音量下键盲拍 · 同时按音量+/-退出" else ""
+                showShortToast("右侧边缘条已就绪：向内滑展开 · 单击盲拍 · 长按连拍$shortcutHint")
             }
         }
     }
@@ -471,6 +497,114 @@ class FloatingCameraService : LifecycleService() {
                 windowLayout.saveExpandedYFraction(lp, isLargePanel)
             }
         }
+    }
+
+    // ------------------------------------------------------- hardware volume keys
+
+    private fun onVolumeKeyEvent(keyCode: Int, action: Int, repeatCount: Int) {
+        if (pendingTeardown || pendingExitApp) return
+        when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN -> when (action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (repeatCount != 0) return
+                    val now = SystemClock.elapsedRealtime()
+                    volumeDownHeld = true
+                    volumeDownPressedAt = now
+                    if (volumeUpHeld && now - volumeUpPressedAt <= CHORD_WINDOW_MS) {
+                        triggerChordExit()
+                    } else if (!volumeChordActive) {
+                        if (volumeAwaitingSecondDown &&
+                            now - volumeDownFirstPressedAt <= VOLUME_DOUBLE_TAP_MS
+                        ) {
+                            volumeAwaitingSecondDown = false
+                            performBlindSingleAction()
+                        } else {
+                            volumeAwaitingSecondDown = true
+                            volumeDownFirstPressedAt = now
+                        }
+                    }
+                }
+                KeyEvent.ACTION_UP -> {
+                    volumeDownHeld = false
+                    if (volumeChordActive && !volumeUpHeld) volumeChordActive = false
+                }
+            }
+
+            KeyEvent.KEYCODE_VOLUME_UP -> when (action) {
+                KeyEvent.ACTION_DOWN -> {
+                    if (repeatCount != 0) return
+                    val now = SystemClock.elapsedRealtime()
+                    volumeUpHeld = true
+                    volumeUpAdjusted = false
+                    volumeUpPressedAt = now
+                    if (volumeDownHeld && now - volumeDownPressedAt <= CHORD_WINDOW_MS) {
+                        triggerChordExit()
+                    } else if (!volumeChordActive) {
+                        scheduleVolumeUpAdjust()
+                    }
+                }
+                KeyEvent.ACTION_UP -> {
+                    cancelPendingVolumeUpAdjust()
+                    if (!volumeChordActive && !volumeUpAdjusted) {
+                        volumeUpAdjusted = true
+                        adjustSystemVolumeUp()
+                    }
+                    volumeUpHeld = false
+                    volumeUpAdjusted = false
+                    if (volumeChordActive && !volumeDownHeld) volumeChordActive = false
+                }
+            }
+        }
+    }
+
+    private fun scheduleVolumeUpAdjust() {
+        cancelPendingVolumeUpAdjust()
+        val runnable = Runnable {
+            pendingVolumeUpAdjustRunnable = null
+            if (volumeUpHeld && !volumeChordActive && !volumeUpAdjusted) {
+                volumeUpAdjusted = true
+                adjustSystemVolumeUp()
+            }
+        }
+        pendingVolumeUpAdjustRunnable = runnable
+        handler.postDelayed(runnable, CHORD_WINDOW_MS)
+    }
+
+    private fun cancelPendingVolumeUpAdjust() {
+        pendingVolumeUpAdjustRunnable?.let { handler.removeCallbacks(it) }
+        pendingVolumeUpAdjustRunnable = null
+    }
+
+    private fun adjustSystemVolumeUp() {
+        runCatching {
+            audioManager.adjustVolume(AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+        }
+    }
+
+    private fun triggerChordExit() {
+        if (volumeChordActive) return
+        volumeChordActive = true
+        volumeAwaitingSecondDown = false
+        cancelPendingVolumeUpAdjust()
+        if (pendingExitApp) return
+        pendingExitApp = true
+        haptics.uiTap()
+        exitFloatingAndApp()
+    }
+
+    private fun exitFloatingAndApp() {
+        // Stop other background services gracefully so in-progress recordings are saved.
+        if (AudioRecordingService.isRunning) AudioRecordingService.requestStop(this)
+        if (AutoCaptureService.isRunning) AutoCaptureService.requestStop(this)
+        if (CameraRecordingService.isRunning) CameraRecordingService.requestStop(this)
+        // Close the app's task (MainActivity is usually moved to back while the overlay runs).
+        MainActivity.finishTaskIfAlive()
+        teardown()
+    }
+
+    private fun cancelPendingVolumeKey() {
+        volumeAwaitingSecondDown = false
+        cancelPendingVolumeUpAdjust()
     }
 
     private fun onDockedLongPress() {
@@ -982,7 +1116,11 @@ class FloatingCameraService : LifecycleService() {
 
         val text = when {
             state.isRecording -> "单击边缘条结束录制，长按暂停/继续"
-            isStealthMode -> "边缘细条：向内滑展开 · 单击盲拍 · 长按连拍"
+            isStealthMode -> if (volumeKeyShortcutEnabled) {
+                "边缘条：双击音量下键盲拍 · 同时按音量+/-退出"
+            } else {
+                "边缘细条：向内滑展开 · 单击盲拍 · 长按连拍"
+            }
             expanded -> "拖动预览区移位，甩出屏幕边缘贴边收起"
             else -> "点击屏幕边缘胶囊展开取景窗口"
         }
@@ -1019,6 +1157,7 @@ class FloatingCameraService : LifecycleService() {
     private val forceTeardownRunnable = Runnable { forceTeardown() }
 
     private fun teardown() {
+        cancelPendingVolumeKey()
         shutterGestureHandle?.cancelPending()
         tabGestureHandle?.cancelPending()
         handler.removeCallbacks(autoHideRunnable)
@@ -1046,6 +1185,11 @@ class FloatingCameraService : LifecycleService() {
         tabGestureHandle = null
         burstJob?.cancel()
         burstJob = null
+        volumeDownHeld = false
+        volumeUpHeld = false
+        volumeChordActive = false
+        pendingVolumeUpAdjustRunnable = null
+        volumeAwaitingSecondDown = false
         isBursting = false
         isCapturingSingle = false
         isCameraBinding = false
@@ -1088,6 +1232,8 @@ class FloatingCameraService : LifecycleService() {
         const val ACTION_TOGGLE_PAUSE = "com.record.camera.overlay.TOGGLE_PAUSE"
         const val ACTION_STOP = "com.record.camera.overlay.STOP"
 
+        private const val VOLUME_DOUBLE_TAP_MS = 320L
+        private const val CHORD_WINDOW_MS = 300L
         private const val STEALTH_AUTO_HIDE_MS = 15_000L
         private const val IDLE_CAMERA_RELEASE_MS = 180_000L
 
@@ -1097,6 +1243,28 @@ class FloatingCameraService : LifecycleService() {
         @Volatile
         var isRunning: Boolean = false
             private set
+
+        @Volatile
+        private var activeInstance: FloatingCameraService? = null
+
+        /**
+         * Entry point for [FloatingKeyAccessibilityService]. Consumes volume-down key events
+         * while the floating camera is running and the shortcut setting is enabled.
+         */
+        fun handleVolumeKeyEvent(event: KeyEvent): Boolean {
+            val service = activeInstance ?: return false
+            if (!isRunning || service.views == null) return false
+            if (!service.app.appSettings.state.value.floatingVolumeKeyShortcut) return false
+            val keyCode = event.keyCode
+            if (keyCode != KeyEvent.KEYCODE_VOLUME_DOWN && keyCode != KeyEvent.KEYCODE_VOLUME_UP) {
+                return false
+            }
+
+            val action = event.action
+            val repeatCount = event.repeatCount
+            service.handler.post { service.onVolumeKeyEvent(keyCode, action, repeatCount) }
+            return true
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, FloatingCameraService::class.java)
