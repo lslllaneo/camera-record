@@ -823,6 +823,7 @@ private fun CameraCaptureContent(
                 },
                 onHapticsEnabledChange = { appSettings.setHapticsEnabled(it) },
                 onVolumeKeyShutterChange = { appSettings.setVolumeKeyShutter(it) },
+                onFloatingVolumeKeyShortcutChange = { appSettings.setFloatingVolumeKeyShortcut(it) },
                 onOpenAutoCaptureConfig = { showAutoCaptureSheet = true },
                 onRequestAddQuickTile = {
                     val prompted = QuickSettingsTiles.requestAddTile(context) { msg ->

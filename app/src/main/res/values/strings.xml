@@ -10,4 +10,7 @@
     <string name="shortcut_floating_camera_short">悬浮窗</string>
     <string name="shortcut_floating_camera_long">悬浮窗</string>
     <string name="tile_velum">Velum</string>
+    <string name="accessibility_floating_keys_label">Velum 音量键快捷操作</string>
+    <string name="accessibility_floating_keys_summary">悬浮窗音量键盲拍与双击退出</string>
+    <string name="accessibility_floating_keys_description">仅在悬浮窗相机运行期间生效：双击音量下键盲拍/启停录像，同时按音量加和减键退出悬浮窗与 Velum 并保存已有记录；其他时候不会拦截任何按键。</string>
 </resources>
