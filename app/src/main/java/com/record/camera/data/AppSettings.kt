@@ -146,7 +146,7 @@ data class AppSettingsState(
     /** Allow hardware volume keys to trigger shutter / recording while on Camera screen. */
     val volumeKeyShutter: Boolean = true,
     /** Allow volume-down key shortcuts (blind capture / double-press exit) while floating window is running. */
-    val floatingVolumeKeyShortcut: Boolean = true,
+    val floatingVolumeKeyShortcut: Boolean = false,
 
     // Photo, video & audio capture quality / bitrate settings
     val photoQuality: PhotoQualityOption = PhotoQualityOption.HIGH,
@@ -174,7 +174,7 @@ class AppSettings(context: Context) {
         flashAllowed = prefs.getBoolean(KEY_FLASH_ALLOWED, false),
         hapticsEnabled = prefs.getBoolean(KEY_HAPTICS_ENABLED, false),
         volumeKeyShutter = prefs.getBoolean(KEY_VOLUME_KEY_SHUTTER, true),
-        floatingVolumeKeyShortcut = prefs.getBoolean(KEY_FLOATING_VOLUME_KEY_SHORTCUT, true),
+        floatingVolumeKeyShortcut = prefs.getBoolean(KEY_FLOATING_VOLUME_KEY_SHORTCUT, false),
         photoQuality = PhotoQualityOption.fromStored(prefs.getString(KEY_PHOTO_QUALITY, PhotoQualityOption.HIGH.name)),
         videoQuality = VideoQualityOption.fromStored(prefs.getString(KEY_VIDEO_QUALITY, VideoQualityOption.FHD.name)),
         videoBitrate = VideoBitrateOption.fromStored(prefs.getString(KEY_VIDEO_BITRATE, VideoBitrateOption.AUTO.name)),

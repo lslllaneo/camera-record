@@ -8,7 +8,6 @@ import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
@@ -81,13 +80,10 @@ class FloatingCameraService : LifecycleService() {
     private var volumeKeyShortcutEnabled = false
     private var volumeDownHeld = false
     private var volumeDownPressedAt = 0L
-    private var volumeAwaitingSecondDown = false
-    private var volumeDownFirstPressedAt = 0L
     private var volumeUpHeld = false
     private var volumeUpPressedAt = 0L
-    private var volumeUpAdjusted = false
-    private var volumeChordActive = false
-    private var pendingVolumeUpAdjustRunnable: Runnable? = null
+    private val lowerVolume = Runnable { adjustSystemVolume(AudioManager.ADJUST_LOWER) }
+    private val raiseVolume = Runnable { adjustSystemVolume(AudioManager.ADJUST_RAISE) }
     private var pendingExitApp = false
     private var pendingTeardown = false
     private var teardownCompleted = false
@@ -501,92 +497,63 @@ class FloatingCameraService : LifecycleService() {
 
     // ------------------------------------------------------- hardware volume keys
 
-    private fun onVolumeKeyEvent(keyCode: Int, action: Int, repeatCount: Int) {
-        if (pendingTeardown || pendingExitApp) return
-        when (keyCode) {
-            KeyEvent.KEYCODE_VOLUME_DOWN -> when (action) {
-                KeyEvent.ACTION_DOWN -> {
-                    if (repeatCount != 0) return
-                    val now = SystemClock.elapsedRealtime()
-                    volumeDownHeld = true
-                    volumeDownPressedAt = now
-                    if (volumeUpHeld && now - volumeUpPressedAt <= CHORD_WINDOW_MS) {
-                        triggerChordExit()
-                    } else if (!volumeChordActive) {
-                        if (volumeAwaitingSecondDown &&
-                            now - volumeDownFirstPressedAt <= VOLUME_DOUBLE_TAP_MS
-                        ) {
-                            volumeAwaitingSecondDown = false
-                            performBlindSingleAction()
-                        } else {
-                            volumeAwaitingSecondDown = true
-                            volumeDownFirstPressedAt = now
-                        }
-                    }
-                }
-                KeyEvent.ACTION_UP -> {
-                    volumeDownHeld = false
-                    if (volumeChordActive && !volumeUpHeld) volumeChordActive = false
+    private fun onVolumeKeyEvent(keyCode: Int, action: Int, repeatCount: Int, eventTime: Long) {
+        if (pendingTeardown || teardownCompleted || pendingExitApp) return
+        val down = keyCode == KeyEvent.KEYCODE_VOLUME_DOWN
+        if (action == KeyEvent.ACTION_UP) {
+            if (down) {
+                volumeDownHeld = false
+            } else {
+                volumeUpHeld = false
+                if (handler.hasCallbacks(raiseVolume)) {
+                    handler.removeCallbacks(raiseVolume)
+                    raiseVolume.run()
                 }
             }
+            return
+        }
+        if (action != KeyEvent.ACTION_DOWN) return
 
-            KeyEvent.KEYCODE_VOLUME_UP -> when (action) {
-                KeyEvent.ACTION_DOWN -> {
-                    if (repeatCount != 0) return
-                    val now = SystemClock.elapsedRealtime()
-                    volumeUpHeld = true
-                    volumeUpAdjusted = false
-                    volumeUpPressedAt = now
-                    if (volumeDownHeld && now - volumeDownPressedAt <= CHORD_WINDOW_MS) {
-                        triggerChordExit()
-                    } else if (!volumeChordActive) {
-                        scheduleVolumeUpAdjust()
-                    }
-                }
-                KeyEvent.ACTION_UP -> {
-                    cancelPendingVolumeUpAdjust()
-                    if (!volumeChordActive && !volumeUpAdjusted) {
-                        volumeUpAdjusted = true
-                        adjustSystemVolumeUp()
-                    }
-                    volumeUpHeld = false
-                    volumeUpAdjusted = false
-                    if (volumeChordActive && !volumeDownHeld) volumeChordActive = false
-                }
+        if (repeatCount > 0) {
+            val adjust = if (down) lowerVolume else raiseVolume
+            handler.removeCallbacks(adjust)
+            adjust.run()
+            return
+        }
+
+        if (down) {
+            val previousPending = handler.hasCallbacks(lowerVolume)
+            val interval = eventTime - volumeDownPressedAt
+            handler.removeCallbacks(lowerVolume)
+            volumeDownHeld = true
+            volumeDownPressedAt = eventTime
+            if (volumeUpHeld && eventTime - volumeUpPressedAt <= CHORD_WINDOW_MS) {
+                triggerChordExit()
+            } else if (previousPending && interval <= VOLUME_DOUBLE_TAP_MS) {
+                performBlindSingleAction()
+            } else {
+                // A delayed main thread can leave an earlier single press queued.
+                if (previousPending) lowerVolume.run()
+                handler.postDelayed(lowerVolume, VOLUME_DOUBLE_TAP_MS)
+            }
+        } else {
+            volumeUpHeld = true
+            volumeUpPressedAt = eventTime
+            if (volumeDownHeld && eventTime - volumeDownPressedAt <= CHORD_WINDOW_MS) {
+                triggerChordExit()
+            } else {
+                handler.postDelayed(raiseVolume, CHORD_WINDOW_MS)
             }
         }
     }
 
-    private fun scheduleVolumeUpAdjust() {
-        cancelPendingVolumeUpAdjust()
-        val runnable = Runnable {
-            pendingVolumeUpAdjustRunnable = null
-            if (volumeUpHeld && !volumeChordActive && !volumeUpAdjusted) {
-                volumeUpAdjusted = true
-                adjustSystemVolumeUp()
-            }
-        }
-        pendingVolumeUpAdjustRunnable = runnable
-        handler.postDelayed(runnable, CHORD_WINDOW_MS)
-    }
-
-    private fun cancelPendingVolumeUpAdjust() {
-        pendingVolumeUpAdjustRunnable?.let { handler.removeCallbacks(it) }
-        pendingVolumeUpAdjustRunnable = null
-    }
-
-    private fun adjustSystemVolumeUp() {
+    private fun adjustSystemVolume(direction: Int) {
         runCatching {
-            audioManager.adjustVolume(AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+            audioManager.adjustVolume(direction, AudioManager.FLAG_SHOW_UI)
         }
     }
 
     private fun triggerChordExit() {
-        if (volumeChordActive) return
-        volumeChordActive = true
-        volumeAwaitingSecondDown = false
-        cancelPendingVolumeUpAdjust()
-        if (pendingExitApp) return
         pendingExitApp = true
         haptics.uiTap()
         exitFloatingAndApp()
@@ -603,8 +570,8 @@ class FloatingCameraService : LifecycleService() {
     }
 
     private fun cancelPendingVolumeKey() {
-        volumeAwaitingSecondDown = false
-        cancelPendingVolumeUpAdjust()
+        handler.removeCallbacks(lowerVolume)
+        handler.removeCallbacks(raiseVolume)
     }
 
     private fun onDockedLongPress() {
@@ -1176,6 +1143,7 @@ class FloatingCameraService : LifecycleService() {
 
     private fun forceTeardown(skipCameraUnbind: Boolean = false) {
         if (teardownCompleted) return
+        cancelPendingVolumeKey()
         teardownCompleted = true
         pendingTeardown = false
         windowLayout.cancelAnimations()
@@ -1187,9 +1155,6 @@ class FloatingCameraService : LifecycleService() {
         burstJob = null
         volumeDownHeld = false
         volumeUpHeld = false
-        volumeChordActive = false
-        pendingVolumeUpAdjustRunnable = null
-        volumeAwaitingSecondDown = false
         isBursting = false
         isCapturingSingle = false
         isCameraBinding = false
@@ -1248,7 +1213,7 @@ class FloatingCameraService : LifecycleService() {
         private var activeInstance: FloatingCameraService? = null
 
         /**
-         * Entry point for [FloatingKeyAccessibilityService]. Consumes volume-down key events
+         * Entry point for [FloatingKeyAccessibilityService]. Consumes volume key events
          * while the floating camera is running and the shortcut setting is enabled.
          */
         fun handleVolumeKeyEvent(event: KeyEvent): Boolean {
@@ -1262,7 +1227,8 @@ class FloatingCameraService : LifecycleService() {
 
             val action = event.action
             val repeatCount = event.repeatCount
-            service.handler.post { service.onVolumeKeyEvent(keyCode, action, repeatCount) }
+            val eventTime = event.eventTime
+            service.handler.post { service.onVolumeKeyEvent(keyCode, action, repeatCount, eventTime) }
             return true
         }
 
