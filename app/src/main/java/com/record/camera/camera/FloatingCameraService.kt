@@ -2,12 +2,18 @@ package com.record.camera.camera
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.content.res.Configuration
 import android.media.AudioManager
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import android.os.RemoteException
 import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
@@ -77,6 +83,7 @@ class FloatingCameraService : LifecycleService() {
     private var isCameraBinding = false
     private val pendingCameraActions = mutableListOf<(Boolean) -> Unit>()
 
+    private var keyBridgeBound = false
     private var volumeKeyShortcutEnabled = false
     private var volumeDownHeld = false
     private var volumeDownPressedAt = 0L
@@ -94,7 +101,6 @@ class FloatingCameraService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
-        activeInstance = this
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         notificationManager = getSystemService(NotificationManager::class.java)
         audioManager = getSystemService(AudioManager::class.java)
@@ -147,7 +153,6 @@ class FloatingCameraService : LifecycleService() {
     }
 
     override fun onDestroy() {
-        if (activeInstance === this) activeInstance = null
         handler.removeCallbacksAndMessages(null)
         windowLayout.cancelAnimations()
         burstJob?.cancel()
@@ -193,16 +198,17 @@ class FloatingCameraService : LifecycleService() {
         isStealthMode = true
         dockSide = prefs.dockSide
         isLargePanel = prefs.isLargePanel
-        val shortcutSetting = app.appSettings.state.value.floatingVolumeKeyShortcut
-        val accessibilityReady = FloatingKeyAccessibilityService.isEnabled(this)
-        volumeKeyShortcutEnabled = shortcutSetting && accessibilityReady
-        if (shortcutSetting && !accessibilityReady) {
-            showShortToast("音量键快捷操作需在系统设置 > 无障碍中开启 “Velum 音量键快捷操作”")
-        }
-
         startForegroundNow()
         buildOverlayViews()
         if (views == null) return
+        if (app.appSettings.state.value.floatingVolumeKeyShortcut) {
+            if (FloatingKeyAccessibilityService.isEnabled(this)) {
+                val intent = Intent(this, FloatingKeyBridgeService::class.java)
+                keyBridgeBound = bindService(intent, keyConnection, BIND_AUTO_CREATE)
+            } else {
+                showShortToast("请在系统无障碍设置中开启 Velum 音量键快捷操作后重新打开悬浮窗")
+            }
+        }
 
         ensureCameraBound { ready ->
             if (!ready) {
@@ -496,6 +502,41 @@ class FloatingCameraService : LifecycleService() {
     }
 
     // ------------------------------------------------------- hardware volume keys
+
+    private val keyConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+            val receiver = Messenger(Handler(mainLooper) { message ->
+                if (!keyBridgeBound) return@Handler true
+                when (message.what) {
+                    FloatingKeyBridgeService.STATUS -> onKeyConnectionChanged(message.arg1 == 1)
+                    FloatingKeyBridgeService.KEY -> {
+                        val event = message.obj as KeyEvent
+                        onVolumeKeyEvent(event.keyCode, event.action, event.repeatCount, event.eventTime)
+                    }
+                }
+                true
+            })
+            try {
+                Messenger(binder).send(Message.obtain().apply { replyTo = receiver })
+            } catch (_: RemoteException) {
+                onKeyConnectionChanged(false)
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName) {
+            onKeyConnectionChanged(false)
+        }
+    }
+
+    private fun onKeyConnectionChanged(connected: Boolean) {
+        volumeKeyShortcutEnabled = connected
+        if (!connected) {
+            cancelPendingVolumeKey()
+            volumeDownHeld = false
+            volumeUpHeld = false
+        }
+        updateNotification()
+    }
 
     private fun onVolumeKeyEvent(keyCode: Int, action: Int, repeatCount: Int, eventTime: Long) {
         if (pendingTeardown || teardownCompleted || pendingExitApp) return
@@ -1083,6 +1124,8 @@ class FloatingCameraService : LifecycleService() {
 
         val text = when {
             state.isRecording -> "单击边缘条结束录制，长按暂停/继续"
+            app.appSettings.state.value.floatingVolumeKeyShortcut && !volumeKeyShortcutEnabled ->
+                "音量键服务未连接，可在系统无障碍设置中检查 Velum"
             isStealthMode -> if (volumeKeyShortcutEnabled) {
                 "边缘条：双击音量下键盲拍 · 同时按音量+/-退出"
             } else {
@@ -1143,6 +1186,10 @@ class FloatingCameraService : LifecycleService() {
 
     private fun forceTeardown(skipCameraUnbind: Boolean = false) {
         if (teardownCompleted) return
+        if (keyBridgeBound) {
+            keyBridgeBound = false
+            unbindService(keyConnection)
+        }
         cancelPendingVolumeKey()
         teardownCompleted = true
         pendingTeardown = false
@@ -1208,29 +1255,6 @@ class FloatingCameraService : LifecycleService() {
         @Volatile
         var isRunning: Boolean = false
             private set
-
-        @Volatile
-        private var activeInstance: FloatingCameraService? = null
-
-        /**
-         * Entry point for [FloatingKeyAccessibilityService]. Consumes volume key events
-         * while the floating camera is running and the shortcut setting is enabled.
-         */
-        fun handleVolumeKeyEvent(event: KeyEvent): Boolean {
-            val service = activeInstance ?: return false
-            if (!isRunning || service.views == null) return false
-            if (!service.app.appSettings.state.value.floatingVolumeKeyShortcut) return false
-            val keyCode = event.keyCode
-            if (keyCode != KeyEvent.KEYCODE_VOLUME_DOWN && keyCode != KeyEvent.KEYCODE_VOLUME_UP) {
-                return false
-            }
-
-            val action = event.action
-            val repeatCount = event.repeatCount
-            val eventTime = event.eventTime
-            service.handler.post { service.onVolumeKeyEvent(keyCode, action, repeatCount, eventTime) }
-            return true
-        }
 
         fun start(context: Context) {
             val intent = Intent(context, FloatingCameraService::class.java)

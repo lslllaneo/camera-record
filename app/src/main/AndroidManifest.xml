@@ -85,7 +85,13 @@
             android:foregroundServiceType="microphone" />
 
         <service
+            android:name=".camera.FloatingKeyBridgeService"
+            android:exported="false"
+            android:process=":keys" />
+
+        <service
             android:name=".camera.FloatingKeyAccessibilityService"
+            android:process=":keys"
             android:exported="true"
             android:label="@string/accessibility_floating_keys_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

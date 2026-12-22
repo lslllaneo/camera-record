@@ -1,6 +1,7 @@
 package com.record.camera
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -23,11 +24,20 @@ class VelumApplication : Application(), SingletonImageLoader.Factory {
         AudioRecordingManager(this, repository, appSettings)
     }
 
-    override fun newImageLoader(context: PlatformContext): ImageLoader {
-        return ImageLoader.Builder(context)
+    private val imageLoader = lazy {
+        ImageLoader.Builder(this)
             .components {
                 add(VideoFrameDecoder.Factory())
             }
             .build()
+    }
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader = imageLoader.value
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && imageLoader.isInitialized()) {
+            imageLoader.value.memoryCache?.clear()
+        }
     }
 }
