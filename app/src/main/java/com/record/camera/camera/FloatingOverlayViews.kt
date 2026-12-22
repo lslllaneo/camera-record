@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
@@ -22,6 +23,7 @@ import com.record.camera.R
 import com.record.camera.ui.theme.VelumViewColors
 import com.record.camera.util.Formatters
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Builds, styles, animates, and renders the programmatic View hierarchy of [FloatingCameraService].
@@ -44,8 +46,8 @@ internal class FloatingOverlayViews(
         fun onBottomLeftTap()
         fun onSwitchLens()
         fun onSelectCaptureMode(mode: CaptureMode)
+        fun onCycleCaptureMode()
         fun onOpenPanel()
-        fun onCloseDockMenu()
     }
 
     private val density: Float get() = context.resources.displayMetrics.density
@@ -54,6 +56,7 @@ internal class FloatingOverlayViews(
     // Docked views
     val tabView: FrameLayout
     val dockMenu: LinearLayout
+    private val dockStatusText: TextView
     private val stealthLine: View
     private val standardCapsule: FrameLayout
     private val capsuleRecordDot: View
@@ -141,9 +144,9 @@ internal class FloatingOverlayViews(
         tabView = tab
 
         dockMenu = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(5f), dp(4f), dp(5f), dp(4f))
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(6f), dp(6f), dp(6f), dp(6f))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(14f).toFloat()
@@ -151,15 +154,22 @@ internal class FloatingOverlayViews(
                 setStroke(dp(1f).coerceAtLeast(1), COLOR_CARD_STROKE)
             }
             visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(
+            layoutParams = FrameLayout.LayoutParams(dp(88f), dp(174f))
+        }
+        dockStatusText = TextView(context).apply {
+            textSize = 10f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(COLOR_TEXT_DIM)
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
+                dp(28f)
             )
         }
-        addDockModeButton(CaptureMode.PHOTO, "拍照")
-        addDockModeButton(CaptureMode.VIDEO, "录像")
-        addDockModeButton(CaptureMode.AUDIO, "录音")
-        dockMenu.addView(buildDockButton("前后") { callbacks.onSwitchLens() })
+        dockMenu.addView(dockStatusText)
+        dockMenu.addView(buildDockButton("模式") { callbacks.onCycleCaptureMode() })
+        dockMenu.addView(buildDockButton("前后摄") { callbacks.onSwitchLens() })
         dockMenu.addView(buildDockButton("窗口") { callbacks.onOpenPanel() })
 
         // --- 2. Expanded panel -----------------------------------------------
@@ -380,12 +390,6 @@ internal class FloatingOverlayViews(
         }
     }
 
-    private fun addDockModeButton(mode: CaptureMode, label: String) {
-        val button = buildDockButton(label) { callbacks.onSelectCaptureMode(mode) }
-        dockModeButtons[mode] = button
-        dockMenu.addView(button)
-    }
-
     private fun buildDockButton(label: String, onClick: () -> Unit): TextView {
         return TextView(context).apply {
             text = label
@@ -394,9 +398,13 @@ internal class FloatingOverlayViews(
             gravity = Gravity.CENTER
             setTextColor(COLOR_TEXT)
             setPadding(dp(7f), dp(6f), dp(7f), dp(6f))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
-                marginStart = dp(2f)
-                marginEnd = dp(2f)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            ).apply {
+                topMargin = dp(2f)
+                bottomMargin = dp(2f)
             }
             background = pillDrawable(0x20FFFFFF)
             setOnClickListener { onClick() }
@@ -408,11 +416,58 @@ internal class FloatingOverlayViews(
         tabView.visibility = if (open) View.GONE else View.VISIBLE
     }
 
-    fun renderDockMenu(mode: CaptureMode) {
-        dockModeButtons.forEach { (buttonMode, button) ->
-            val selected = buttonMode == mode
-            button.background = pillDrawable(if (selected) COLOR_AMBER else 0x20FFFFFF)
-            button.setTextColor(if (selected) COLOR_OBSIDIAN else COLOR_TEXT)
+    fun renderDockMenu(mode: CaptureMode, lensLabel: String) {
+        dockStatusText.text = modeLabel(mode) + " · " + lensLabel
+    }
+
+    fun setDockMenuSwipeHandler(onSwipeToDock: () -> Unit) {
+        for (index in 1 until dockMenu.childCount) {
+            val child = dockMenu.getChildAt(index)
+            var downX = 0f
+            var downY = 0f
+            var moved = false
+            child.setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.rawX
+                        downY = event.rawY
+                        moved = false
+                        true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = event.rawX - downX
+                        val dy = event.rawY - downY
+                        if (abs(dx) > dp(8f) || abs(dy) > dp(8f)) moved = true
+                        val inward = if (callbacksSideIsLeft()) dx < -dp(8f) else dx > dp(8f)
+                        if (inward && abs(dx) > abs(dy) * 1.2f) {
+                            onSwipeToDock()
+                            true
+                        } else {
+                            true
+                        }
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!moved) view.performClick()
+                        true
+                    }
+                    MotionEvent.ACTION_CANCEL -> true
+                    else -> true
+                }
+            }
+        }
+    }
+
+    private var callbacksSideIsLeft: () -> Boolean = { false }
+
+    fun setDockMenuSideProvider(provider: () -> Boolean) {
+        callbacksSideIsLeft = provider
+    }
+
+    private fun modeLabel(mode: CaptureMode): String {
+        return when (mode) {
+            CaptureMode.PHOTO -> "拍照"
+            CaptureMode.VIDEO -> "录像"
+            CaptureMode.AUDIO -> "录音"
         }
     }
 

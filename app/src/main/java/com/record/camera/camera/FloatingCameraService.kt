@@ -288,9 +288,12 @@ class FloatingCameraService : LifecycleService() {
 
                 override fun onSwitchLens() {
                     haptics.uiTap()
-                    closeDockMenu()
                     views?.setOptionsMenuOpen(false)
                     switchLens()
+                    views?.renderDockMenu(
+                        sessionManager.state.value.captureMode,
+                        lensLabel()
+                    )
                     resetAutoHide()
                 }
 
@@ -304,20 +307,24 @@ class FloatingCameraService : LifecycleService() {
                     if (mode == CaptureMode.AUDIO) {
                         sessionManager.unbindOverlay(triggerHandback = false)
                     }
-                    closeDockMenu()
-                    views?.renderDockMenu(mode)
+                    views?.renderDockMenu(mode, lensLabel())
                     render(sessionManager.state.value)
                     haptics.uiTap()
+                }
+
+                override fun onCycleCaptureMode() {
+                    val next = when (sessionManager.state.value.captureMode) {
+                        CaptureMode.PHOTO -> CaptureMode.VIDEO
+                        CaptureMode.VIDEO -> CaptureMode.AUDIO
+                        CaptureMode.AUDIO -> CaptureMode.PHOTO
+                    }
+                    onSelectCaptureMode(next)
                 }
 
                 override fun onOpenPanel() {
                     views?.setDockMenuOpen(false)
                     expand()
                     haptics.uiTap()
-                }
-
-                override fun onCloseDockMenu() {
-                    closeDockMenu()
                 }
             }
         )
@@ -327,6 +334,8 @@ class FloatingCameraService : LifecycleService() {
         views = overlay
 
         attachAllGestures(overlay)
+        overlay.setDockMenuSideProvider { dockSide == FloatingCameraPrefs.SIDE_LEFT }
+        overlay.setDockMenuSwipeHandler { closeDockMenu() }
 
         expanded = !isStealthMode
         if (expanded) {
@@ -1016,10 +1025,16 @@ class FloatingCameraService : LifecycleService() {
         cancelIdleCameraRelease()
         handler.removeCallbacks(autoHideRunnable)
         overlay.setDockMenuOpen(true)
-        overlay.renderDockMenu(sessionManager.state.value.captureMode)
+        overlay.renderDockMenu(sessionManager.state.value.captureMode, lensLabel())
         windowLayout.applyDockMenuParams(lp, dockSide, lp.y + lp.height / 2)
         applyLayoutParams()
         resetAutoHide()
+    }
+
+    private fun lensLabel(): String {
+        return if (sessionManager.state.value.lensFacing ==
+            androidx.camera.core.CameraSelector.LENS_FACING_FRONT
+        ) "前摄" else "后摄"
     }
 
     private fun closeDockMenu() {

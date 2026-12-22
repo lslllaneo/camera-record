@@ -38,9 +38,9 @@ internal class FloatingWindowLayout(
     fun dockedHeightPx(isStealthMode: Boolean): Int =
         dp(if (isStealthMode) STEALTH_TAB_H_DP else STANDARD_TAB_H_DP)
 
-    fun dockMenuWidthPx(): Int = dp(222f)
+    fun dockMenuWidthPx(): Int = dp(88f)
 
-    fun dockMenuHeightPx(): Int = dp(54f)
+    fun dockMenuHeightPx(): Int = dp(174f)
 
     fun createWindowParams(isStealthMode: Boolean): WindowManager.LayoutParams {
         return WindowManager.LayoutParams(
