@@ -38,6 +38,10 @@ internal class FloatingWindowLayout(
     fun dockedHeightPx(isStealthMode: Boolean): Int =
         dp(if (isStealthMode) STEALTH_TAB_H_DP else STANDARD_TAB_H_DP)
 
+    fun dockMenuWidthPx(): Int = dp(222f)
+
+    fun dockMenuHeightPx(): Int = dp(54f)
+
     fun createWindowParams(isStealthMode: Boolean): WindowManager.LayoutParams {
         return WindowManager.LayoutParams(
             dockedWidthPx(isStealthMode),
@@ -122,6 +126,23 @@ internal class FloatingWindowLayout(
         }
         lp.y = center - h / 2
         clampDockedY(lp, isStealthMode)
+    }
+
+    fun applyDockMenuParams(lp: WindowManager.LayoutParams, dockSide: Int, centerY: Int?) {
+        val physical = physicalRect()
+        val center = centerY ?: (lp.y + lp.height / 2)
+        val w = dockMenuWidthPx()
+        val h = dockMenuHeightPx()
+        lp.width = w
+        lp.height = h
+        lp.x = if (dockSide == FloatingCameraPrefs.SIDE_LEFT) physical.left else physical.right - w
+        lp.y = center - h / 2
+        clampDockMenuY(lp)
+    }
+
+    fun clampDockMenuY(lp: WindowManager.LayoutParams) {
+        val safe = safeRect()
+        lp.y = lp.y.coerceIn(safe.top, (safe.bottom - dockMenuHeightPx()).coerceAtLeast(safe.top))
     }
 
     fun clampDockedY(lp: WindowManager.LayoutParams, isStealthMode: Boolean) {

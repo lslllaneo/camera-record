@@ -35,7 +35,6 @@ internal object FloatingTouchControllers {
         onVerticalDragEnded: (lp: WindowManager.LayoutParams) -> Unit,
         onLongPressTriggered: () -> Unit,
         onLongPressReleased: () -> Unit,
-        onDoubleTapExpand: () -> Unit,
         onSingleTapBlindCapture: () -> Unit,
         onStandardTapExpand: () -> Unit,
         onCancelled: (wasLongPress: Boolean) -> Unit
@@ -46,15 +45,7 @@ internal object FloatingTouchControllers {
         var dragging = false
         var expandedBySwipe = false
         var longPressTriggered = false
-        var secondTapDetected = false
-
-        var pendingSingleTap: Runnable? = null
         var pendingLongPress: Runnable? = null
-
-        fun cancelSingleTap() {
-            pendingSingleTap?.let { handler.removeCallbacks(it) }
-            pendingSingleTap = null
-        }
 
         fun cancelLongPress() {
             pendingLongPress?.let { handler.removeCallbacks(it) }
@@ -74,26 +65,14 @@ internal object FloatingTouchControllers {
                     expandedBySwipe = false
                     longPressTriggered = false
 
-                    // Cancel pending single-tap blind shot immediately on the 2nd tap's DOWN
-                    // so double-tap NEVER fires a photo even if UP lands slightly past the window.
-                    if (stealth && pendingSingleTap != null) {
-                        cancelSingleTap()
-                        secondTapDetected = true
-                    } else {
-                        secondTapDetected = false
-                    }
-
                     cancelLongPress()
-                    if (!secondTapDetected) {
-                        val delay = if (stealth) STEALTH_LONG_PRESS_MS else STANDARD_LONG_PRESS_MS
-                        val runnable = Runnable {
-                            longPressTriggered = true
-                            cancelSingleTap()
-                            onLongPressTriggered()
-                        }
-                        pendingLongPress = runnable
-                        handler.postDelayed(runnable, delay)
+                    val delay = if (stealth) STEALTH_LONG_PRESS_MS else STANDARD_LONG_PRESS_MS
+                    val runnable = Runnable {
+                        longPressTriggered = true
+                        onLongPressTriggered()
                     }
+                    pendingLongPress = runnable
+                    handler.postDelayed(runnable, delay)
                     true
                 }
 
@@ -106,8 +85,6 @@ internal object FloatingTouchControllers {
                     val pulledInward = if (isLeft) dx > swipeExpandPx else dx < -swipeExpandPx
                     if (!dragging && pulledInward && abs(dx) > abs(dy) * 1.25f) {
                         cancelLongPress()
-                        cancelSingleTap()
-                        secondTapDetected = false
                         expandedBySwipe = true
                         onTouchFeedbackReset()
                         onInwardSwipeExpand()
@@ -116,8 +93,6 @@ internal object FloatingTouchControllers {
 
                     if (!dragging && (abs(dy) > touchSlopPx || abs(dx) > touchSlopPx)) {
                         cancelLongPress()
-                        cancelSingleTap()
-                        secondTapDetected = false
                         if (abs(dy) >= abs(dx) * 0.7f) {
                             dragging = true
                         }
@@ -137,17 +112,8 @@ internal object FloatingTouchControllers {
                         expandedBySwipe -> expandedBySwipe = false
                         dragging -> onVerticalDragEnded(lp)
                         longPressTriggered -> onLongPressReleased()
-                        stealth && secondTapDetected -> {
-                            secondTapDetected = false
-                            onDoubleTapExpand()
-                        }
                         stealth -> {
-                            val singleTap = Runnable {
-                                pendingSingleTap = null
-                                onSingleTapBlindCapture()
-                            }
-                            pendingSingleTap = singleTap
-                            handler.postDelayed(singleTap, DOUBLE_TAP_MS)
+                            onSingleTapBlindCapture()
                         }
                         else -> onStandardTapExpand()
                     }
@@ -156,7 +122,6 @@ internal object FloatingTouchControllers {
 
                 MotionEvent.ACTION_CANCEL -> {
                     cancelLongPress()
-                    secondTapDetected = false
                     onTouchFeedbackReset()
                     onCancelled(longPressTriggered)
                     true
@@ -168,7 +133,6 @@ internal object FloatingTouchControllers {
 
         return object : CancellableGesture {
             override fun cancelPending() {
-                cancelSingleTap()
                 cancelLongPress()
             }
         }
@@ -312,7 +276,6 @@ internal object FloatingTouchControllers {
     }
 
     private const val BURST_HOLD_MS = 300L
-    private const val DOUBLE_TAP_MS = 300L
     private const val STEALTH_LONG_PRESS_MS = 320L
     private const val STANDARD_LONG_PRESS_MS = 420L
 }

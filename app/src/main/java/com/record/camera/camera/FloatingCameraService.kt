@@ -288,9 +288,36 @@ class FloatingCameraService : LifecycleService() {
 
                 override fun onSwitchLens() {
                     haptics.uiTap()
+                    closeDockMenu()
                     views?.setOptionsMenuOpen(false)
                     switchLens()
                     resetAutoHide()
+                }
+
+                override fun onSelectCaptureMode(mode: CaptureMode) {
+                    val state = sessionManager.state.value
+                    if (state.isRecording || state.isStartingRecording || isBursting) {
+                        showShortToast("拍摄中无法切换模式")
+                        return
+                    }
+                    sessionManager.setCaptureMode(mode)
+                    if (mode == CaptureMode.AUDIO) {
+                        sessionManager.unbindOverlay(triggerHandback = false)
+                    }
+                    closeDockMenu()
+                    views?.renderDockMenu(mode)
+                    render(sessionManager.state.value)
+                    haptics.uiTap()
+                }
+
+                override fun onOpenPanel() {
+                    views?.setDockMenuOpen(false)
+                    expand()
+                    haptics.uiTap()
+                }
+
+                override fun onCloseDockMenu() {
+                    closeDockMenu()
                 }
             }
         )
@@ -358,7 +385,7 @@ class FloatingCameraService : LifecycleService() {
             onTouchFeedbackReset = { views?.restoreDockedTouchVisual(isRecordingActive()) },
             onInwardSwipeExpand = {
                 haptics.uiTap()
-                expand()
+                openDockMenu()
             },
             onVerticalDrag = { lp, newY ->
                 lp.y = newY
@@ -373,10 +400,6 @@ class FloatingCameraService : LifecycleService() {
             onLongPressReleased = {
                 if (isBursting) stopBurst(silent = isStealthMode)
                 scheduleIdleCameraRelease()
-            },
-            onDoubleTapExpand = {
-                haptics.uiTap()
-                expand()
             },
             onSingleTapBlindCapture = { performBlindSingleAction() },
             onStandardTapExpand = {
@@ -617,6 +640,10 @@ class FloatingCameraService : LifecycleService() {
 
     private fun onDockedLongPress() {
         val state = sessionManager.state.value
+        if (state.captureMode == CaptureMode.AUDIO) {
+            toggleAudioRecording()
+            return
+        }
         if (state.captureMode == CaptureMode.VIDEO) {
             if (state.isRecording) {
                 sessionManager.togglePauseRecording()
@@ -641,6 +668,11 @@ class FloatingCameraService : LifecycleService() {
     private fun performBlindSingleAction() {
         val state = sessionManager.state.value
         if (state.isStartingRecording) return
+
+        if (state.captureMode == CaptureMode.AUDIO) {
+            toggleAudioRecording()
+            return
+        }
 
         if (state.captureMode == CaptureMode.VIDEO) {
             if (state.isRecording) sessionManager.stopRecording() else startVideoCapture(silent = isStealthMode)
@@ -667,6 +699,11 @@ class FloatingCameraService : LifecycleService() {
         val state = sessionManager.state.value
         if (state.isStartingRecording) return
 
+        if (state.captureMode == CaptureMode.AUDIO) {
+            toggleAudioRecording()
+            return
+        }
+
         if (state.captureMode == CaptureMode.VIDEO) {
             if (state.isRecording) sessionManager.stopRecording() else startVideoCapture(silent = isStealthMode)
             return
@@ -674,6 +711,17 @@ class FloatingCameraService : LifecycleService() {
 
         if (isCapturingSingle) return
         captureSinglePhoto(silent = isStealthMode)
+    }
+
+    private fun toggleAudioRecording() {
+        val audioState = app.audioRecordingManager.state.value
+        if (audioState.isRecording || audioState.isStarting || AudioRecordingService.isRunning) {
+            AudioRecordingService.requestStop(this)
+        } else if (hasAudioPermission()) {
+            app.audioRecordingManager.startBackgroundRecording()
+        } else {
+            showShortToast("请先授予麦克风权限")
+        }
     }
 
     private fun captureSinglePhoto(silent: Boolean) {
@@ -960,12 +1008,36 @@ class FloatingCameraService : LifecycleService() {
         resetAutoHide()
     }
 
+    private fun openDockMenu() {
+        val lp = layoutParams ?: return
+        val overlay = views ?: return
+        if (expanded) return
+        tabGestureHandle?.cancelPending()
+        cancelIdleCameraRelease()
+        handler.removeCallbacks(autoHideRunnable)
+        overlay.setDockMenuOpen(true)
+        overlay.renderDockMenu(sessionManager.state.value.captureMode)
+        windowLayout.applyDockMenuParams(lp, dockSide, lp.y + lp.height / 2)
+        applyLayoutParams()
+        resetAutoHide()
+    }
+
+    private fun closeDockMenu() {
+        val lp = layoutParams ?: return
+        val overlay = views ?: return
+        if (overlay.dockMenu.visibility != View.VISIBLE) return
+        overlay.setDockMenuOpen(false)
+        windowLayout.applyDockedParams(lp, dockSide, isStealthMode, lp.y + lp.height / 2)
+        applyLayoutParams()
+    }
+
     private fun dock() {
         val lp = layoutParams ?: return
         if (!expanded) return
 
         windowLayout.cancelAnimations()
         expanded = false
+        views?.setDockMenuOpen(false)
         views?.setOptionsMenuOpen(false)
         handler.removeCallbacks(autoHideRunnable)
         if (isBursting) stopBurst(silent = isStealthMode)

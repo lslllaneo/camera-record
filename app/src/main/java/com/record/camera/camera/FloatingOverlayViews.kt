@@ -43,6 +43,9 @@ internal class FloatingOverlayViews(
         fun onOpenMainApp()
         fun onBottomLeftTap()
         fun onSwitchLens()
+        fun onSelectCaptureMode(mode: CaptureMode)
+        fun onOpenPanel()
+        fun onCloseDockMenu()
     }
 
     private val density: Float get() = context.resources.displayMetrics.density
@@ -50,6 +53,7 @@ internal class FloatingOverlayViews(
 
     // Docked views
     val tabView: FrameLayout
+    val dockMenu: LinearLayout
     private val stealthLine: View
     private val standardCapsule: FrameLayout
     private val capsuleRecordDot: View
@@ -75,6 +79,7 @@ internal class FloatingOverlayViews(
     private val autoCaptureChip: TextView
     private val actionLeftChip: TextView
     private val shutterInner: View
+    private val dockModeButtons = mutableMapOf<CaptureMode, TextView>()
 
     val rootView: FrameLayout
 
@@ -134,6 +139,28 @@ internal class FloatingOverlayViews(
         standardCapsule.addView(capsuleRecordDot)
         tab.addView(standardCapsule)
         tabView = tab
+
+        dockMenu = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(5f), dp(4f), dp(5f), dp(4f))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(14f).toFloat()
+                setColor(0xE6101016.toInt())
+                setStroke(dp(1f).coerceAtLeast(1), COLOR_CARD_STROKE)
+            }
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        addDockModeButton(CaptureMode.PHOTO, "拍照")
+        addDockModeButton(CaptureMode.VIDEO, "录像")
+        addDockModeButton(CaptureMode.AUDIO, "录音")
+        dockMenu.addView(buildDockButton("前后") { callbacks.onSwitchLens() })
+        dockMenu.addView(buildDockButton("窗口") { callbacks.onOpenPanel() })
 
         // --- 2. Expanded panel -----------------------------------------------
         panelView = LinearLayout(context).apply {
@@ -348,7 +375,44 @@ internal class FloatingOverlayViews(
 
         rootView = FrameLayout(context).apply {
             addView(tabView)
+            addView(dockMenu)
             addView(panelView)
+        }
+    }
+
+    private fun addDockModeButton(mode: CaptureMode, label: String) {
+        val button = buildDockButton(label) { callbacks.onSelectCaptureMode(mode) }
+        dockModeButtons[mode] = button
+        dockMenu.addView(button)
+    }
+
+    private fun buildDockButton(label: String, onClick: () -> Unit): TextView {
+        return TextView(context).apply {
+            text = label
+            textSize = 11f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setTextColor(COLOR_TEXT)
+            setPadding(dp(7f), dp(6f), dp(7f), dp(6f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                marginStart = dp(2f)
+                marginEnd = dp(2f)
+            }
+            background = pillDrawable(0x20FFFFFF)
+            setOnClickListener { onClick() }
+        }
+    }
+
+    fun setDockMenuOpen(open: Boolean) {
+        dockMenu.visibility = if (open) View.VISIBLE else View.GONE
+        tabView.visibility = if (open) View.GONE else View.VISIBLE
+    }
+
+    fun renderDockMenu(mode: CaptureMode) {
+        dockModeButtons.forEach { (buttonMode, button) ->
+            val selected = buttonMode == mode
+            button.background = pillDrawable(if (selected) COLOR_AMBER else 0x20FFFFFF)
+            button.setTextColor(if (selected) COLOR_OBSIDIAN else COLOR_TEXT)
         }
     }
 
@@ -515,7 +579,11 @@ internal class FloatingOverlayViews(
                 val dur = Formatters.formatDuration(state.recordingDurationMs)
                 if (state.isPaused) "‖ $dur" else "● $dur"
             }
-            isStealthMode -> if (state.captureMode == CaptureMode.VIDEO) "录像" else "照片"
+            isStealthMode -> when (state.captureMode) {
+                CaptureMode.PHOTO -> "照片"
+                CaptureMode.VIDEO -> "录像"
+                CaptureMode.AUDIO -> "录音"
+            }
             state.captureMode == CaptureMode.VIDEO -> "录像模式"
             else -> "照片 · 长按连拍"
         }
@@ -542,7 +610,11 @@ internal class FloatingOverlayViews(
             actionLeftChip.setTextColor(if (state.isPaused) COLOR_OBSIDIAN else COLOR_WHITE)
         } else {
             val video = state.captureMode == CaptureMode.VIDEO
-            actionLeftChip.text = if (video) "录像" else "照片"
+            actionLeftChip.text = when (state.captureMode) {
+                CaptureMode.PHOTO -> "照片"
+                CaptureMode.VIDEO -> "录像"
+                CaptureMode.AUDIO -> "录音"
+            }
             actionLeftChip.background = pillDrawable(
                 when {
                     isStealthMode -> COLOR_STEALTH_CHIP_BG
