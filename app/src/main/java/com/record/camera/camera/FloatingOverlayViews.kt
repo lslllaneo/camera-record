@@ -11,16 +11,19 @@ import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Space
 import android.widget.TextView
+import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.view.PreviewView
 import com.record.camera.R
@@ -75,18 +78,37 @@ internal class FloatingOverlayViews(
     val previewSurface: Preview.SurfaceProvider
     val shutterOuter: FrameLayout
 
+    private data class OptionMenuRow(
+        val container: LinearLayout,
+        val icon: ImageView,
+        val title: TextView,
+        val badge: TextView
+    )
+
     private val statusText: TextView
+    private val audioStageOverlay: LinearLayout
+    private val audioStageBadge: FrameLayout
+    private val audioStageIcon: ImageView
+    private val audioStageTimer: TextView
+    private val audioStageHint: TextView
+    private var audioStagePulse: ObjectAnimator? = null
     private val shutterFlashView: View
     private val focusRingView: View
     private val zoomChip: TextView
     private val optionsToggleChip: TextView
     private val optionsOverlay: LinearLayout
-    private val stealthModeChip: TextView
-    private val alphaChip: TextView
-    private val sizeChip: TextView
-    private val autoCaptureChip: TextView
+    private val stealthModeRow: OptionMenuRow
+    private val alphaRow: OptionMenuRow
+    private val sizeRow: OptionMenuRow
+    private val autoCaptureRow: OptionMenuRow
     private val actionLeftChip: TextView
     private val shutterInner: View
+    private val flipButton: ImageView
+    private var shutterMorphAnimator: ValueAnimator? = null
+    private var lastShutterRecording: Boolean? = null
+    private var lastShutterColor: Int = COLOR_WHITE
+    private var lastPanelLensFacing: Int? = null
+    private var panelFlipRotation: Float = 0f
 
     val rootView: FrameLayout
 
@@ -99,6 +121,8 @@ internal class FloatingOverlayViews(
         // --- 1. Docked tab ---------------------------------------------------
         val tab = FrameLayout(context).apply {
             background = null
+            clipChildren = false
+            clipToPadding = false
             contentDescription = "悬浮相机贴边条"
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -177,7 +201,7 @@ internal class FloatingOverlayViews(
         topBar.addView(topIconButton(R.drawable.ic_float_close, "关闭悬浮窗") { callbacks.onClose() })
 
         statusText = TextView(context).apply {
-            textSize = 11.5f
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f)
             typeface = Typeface.DEFAULT_BOLD
             fontFeatureSettings = "tnum"
             setTextColor(COLOR_TEXT)
@@ -218,6 +242,65 @@ internal class FloatingOverlayViews(
         previewWrapper.addView(previewView)
         previewSurface = previewView.surfaceProvider
 
+        // Dedicated dark-room stage shown when CaptureMode.AUDIO is active (camera unbound)
+        audioStageOverlay = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setBackgroundColor(0xFF0C0C11.toInt())
+            setPadding(dp(12f), dp(12f), dp(12f), dp(36f))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        audioStageBadge = FrameLayout(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(VelumViewColors.EMERALD_SOFT)
+                setStroke(dp(1f).coerceAtLeast(1), 0x4D10B981)
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(56f), dp(56f))
+        }
+        audioStageIcon = ImageView(context).apply {
+            setImageResource(R.drawable.ic_float_mode_audio)
+            imageTintList = ColorStateList.valueOf(COLOR_EMERALD)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            layoutParams = FrameLayout.LayoutParams(dp(24f), dp(24f), Gravity.CENTER)
+        }
+        audioStageBadge.addView(audioStageIcon)
+        audioStageTimer = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 18f)
+            typeface = Typeface.DEFAULT_BOLD
+            fontFeatureSettings = "tnum"
+            setTextColor(COLOR_TEXT)
+            gravity = Gravity.CENTER
+            text = "录音"
+            maxLines = 1
+            includeFontPadding = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12f) }
+        }
+        audioStageHint = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 10.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(COLOR_TEXT_DIM)
+            gravity = Gravity.CENTER
+            text = "后台待命"
+            maxLines = 1
+            includeFontPadding = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4f) }
+        }
+        audioStageOverlay.addView(audioStageBadge)
+        audioStageOverlay.addView(audioStageTimer)
+        audioStageOverlay.addView(audioStageHint)
+        previewWrapper.addView(audioStageOverlay)
+
         shutterFlashView = View(context).apply {
             setBackgroundColor(COLOR_WHITE)
             alpha = 0f
@@ -241,12 +324,13 @@ internal class FloatingOverlayViews(
         previewWrapper.addView(focusRingView)
 
         zoomChip = TextView(context).apply {
-            textSize = 11.5f
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
             typeface = Typeface.DEFAULT_BOLD
+            fontFeatureSettings = "tnum"
             setTextColor(COLOR_WHITE)
             text = "1.0x"
             gravity = Gravity.CENTER
-            setPadding(dp(11f), dp(6f), dp(11f), dp(6f))
+            setPadding(dp(10f), dp(5.5f), dp(10f), dp(5.5f))
             background = overlayCornerPillDrawable()
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -258,12 +342,12 @@ internal class FloatingOverlayViews(
         previewWrapper.addView(zoomChip)
 
         optionsToggleChip = TextView(context).apply {
-            textSize = 11.5f
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(COLOR_TEXT)
             text = "选项"
             gravity = Gravity.CENTER
-            setPadding(dp(11f), dp(6f), dp(11f), dp(6f))
+            setPadding(dp(10f), dp(5.5f), dp(10f), dp(5.5f))
             background = overlayCornerPillDrawable()
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -279,31 +363,42 @@ internal class FloatingOverlayViews(
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
             isClickable = true
-            setPadding(dp(10f), dp(10f), dp(10f), dp(6f))
+            setPadding(dp(7f), dp(7f), dp(7f), dp(3f))
+            elevation = dp(6f).toFloat()
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(14f).toFloat()
-                setColor(0xEB101016.toInt())
-                setStroke(dp(1f).coerceAtLeast(1), COLOR_CARD_STROKE)
+                cornerRadius = dp(15f).toFloat()
+                setColor(0xF0101016.toInt())
+                setStroke(dp(1f).coerceAtLeast(1), VelumViewColors.DARK_RAIL_STROKE)
             }
             layoutParams = FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM
-            ).apply { setMargins(dp(8f), dp(8f), dp(8f), dp(42f)) }
+            ).apply { setMargins(dp(8f), dp(8f), dp(8f), dp(40f)) }
         }
 
-        stealthModeChip = buildOverlayMenuItem("隐蔽模式") { callbacks.onToggleStealth() }
-        alphaChip = buildOverlayMenuItem("透明度：半透") { callbacks.onCycleAlpha() }
-        sizeChip = buildOverlayMenuItem("窗口尺寸：紧凑") { callbacks.onToggleSize() }
-        autoCaptureChip = buildOverlayMenuItem("自动盲拍") { callbacks.onStartAutoCapture() }
-        val openAppOption = buildOverlayMenuItem("打开主界面") { callbacks.onOpenMainApp() }
+        stealthModeRow = buildOverlayMenuRow(R.drawable.ic_float_stealth, "隐蔽模式", "开启") {
+            callbacks.onToggleStealth()
+        }
+        alphaRow = buildOverlayMenuRow(R.drawable.ic_float_opacity, "透明度", "半透") {
+            callbacks.onCycleAlpha()
+        }
+        sizeRow = buildOverlayMenuRow(R.drawable.ic_float_resize, "窗口尺寸", "标准") {
+            callbacks.onToggleSize()
+        }
+        autoCaptureRow = buildOverlayMenuRow(R.drawable.ic_float_timer, "自动盲拍", "5s×2") {
+            callbacks.onStartAutoCapture()
+        }
+        val openAppRow = buildOverlayMenuRow(R.drawable.ic_float_open_app, "主界面", "打开") {
+            callbacks.onOpenMainApp()
+        }
 
-        optionsOverlay.addView(stealthModeChip)
-        optionsOverlay.addView(alphaChip)
-        optionsOverlay.addView(sizeChip)
-        optionsOverlay.addView(autoCaptureChip)
-        optionsOverlay.addView(openAppOption)
+        optionsOverlay.addView(stealthModeRow.container)
+        optionsOverlay.addView(alphaRow.container)
+        optionsOverlay.addView(sizeRow.container)
+        optionsOverlay.addView(autoCaptureRow.container)
+        optionsOverlay.addView(openAppRow.container)
         previewWrapper.addView(optionsOverlay)
 
         // Bottom controls
@@ -318,12 +413,12 @@ internal class FloatingOverlayViews(
         }
 
         actionLeftChip = TextView(context).apply {
-            textSize = 12f
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11.5f)
             gravity = Gravity.CENTER
             typeface = Typeface.DEFAULT_BOLD
             text = "照片"
             isClickable = true
-            setPadding(dp(13f), dp(10f), dp(13f), dp(10f))
+            setPadding(dp(12f), dp(9f), dp(12f), dp(9f))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -341,15 +436,16 @@ internal class FloatingOverlayViews(
         shutterInner = View(context).apply {
             layoutParams = FrameLayout.LayoutParams(dp(44f), dp(44f), Gravity.CENTER)
             background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(22f).toFloat()
                 setColor(COLOR_WHITE)
             }
         }
         shutterOuter.addView(shutterInner)
 
-        val flip = ImageView(context).apply {
+        flipButton = ImageView(context).apply {
             setImageResource(R.drawable.ic_float_flip)
-            setColorFilter(COLOR_TEXT)
+            imageTintList = ColorStateList.valueOf(COLOR_TEXT)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setPadding(dp(11f), dp(11f), dp(11f), dp(11f))
             layoutParams = LinearLayout.LayoutParams(dp(46f), dp(46f))
@@ -361,7 +457,7 @@ internal class FloatingOverlayViews(
         controlsBar.addView(Space(context), LinearLayout.LayoutParams(0, 1, 1f))
         controlsBar.addView(shutterOuter)
         controlsBar.addView(Space(context), LinearLayout.LayoutParams(0, 1, 1f))
-        controlsBar.addView(flip)
+        controlsBar.addView(flipButton)
 
         panelView.addView(topBar)
         panelView.addView(previewWrapper)
@@ -408,19 +504,66 @@ internal class FloatingOverlayViews(
 
     fun cancelAllAnimations() {
         stopStealthBreathing()
+        stopAudioStagePulse()
+        shutterMorphAnimator?.cancel()
+        shutterMorphAnimator = null
         dockMenuView.cancelAnimations()
+        optionsOverlay.animate().cancel()
+        flipButton.animate().cancel()
         stealthLine.animate().cancel()
         standardCapsule.animate().cancel()
         panelView.animate().cancel()
         tabView.animate().cancel()
     }
 
-    fun setOptionsMenuOpen(open: Boolean) {
+    fun setOptionsMenuOpen(open: Boolean, animated: Boolean = true) {
+        if (isOptionsMenuOpen == open && (!open || optionsOverlay.visibility == View.VISIBLE)) return
         isOptionsMenuOpen = open
-        optionsOverlay.visibility = if (open) View.VISIBLE else View.GONE
+        optionsOverlay.animate().cancel()
         optionsToggleChip.apply {
             text = if (open) "收起" else "选项"
             setTextColor(if (open) COLOR_AMBER else COLOR_TEXT)
+        }
+        if (!animated) {
+            optionsOverlay.visibility = if (open) View.VISIBLE else View.GONE
+            optionsOverlay.alpha = 1f
+            optionsOverlay.translationY = 0f
+            optionsOverlay.scaleX = 1f
+            optionsOverlay.scaleY = 1f
+            return
+        }
+        if (open) {
+            optionsOverlay.visibility = View.VISIBLE
+            optionsOverlay.alpha = 0f
+            optionsOverlay.translationY = dp(8f).toFloat()
+            optionsOverlay.scaleX = 0.96f
+            optionsOverlay.scaleY = 0.96f
+            optionsOverlay.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(165L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        } else {
+            optionsOverlay.animate()
+                .alpha(0f)
+                .translationY(dp(6f).toFloat())
+                .scaleX(0.96f)
+                .scaleY(0.96f)
+                .setDuration(120L)
+                .setInterpolator(DecelerateInterpolator())
+                .withEndAction {
+                    if (!isOptionsMenuOpen) {
+                        optionsOverlay.visibility = View.GONE
+                        optionsOverlay.alpha = 1f
+                        optionsOverlay.translationY = 0f
+                        optionsOverlay.scaleX = 1f
+                        optionsOverlay.scaleY = 1f
+                    }
+                }
+                .start()
         }
     }
 
@@ -474,16 +617,76 @@ internal class FloatingOverlayViews(
             )
         }
 
-        stealthModeChip.text = if (isStealthMode) "模式：隐蔽（点此切标准）" else "模式：标准（点此切隐蔽）"
-        stealthModeChip.setTextColor(if (isStealthMode) COLOR_TEXT else COLOR_AMBER)
+        stealthModeRow.badge.text = if (isStealthMode) "开启" else "标准"
+        stealthModeRow.badge.setTextColor(if (isStealthMode) COLOR_AMBER else COLOR_TEXT)
+        stealthModeRow.badge.background = optionBadgeDrawable(
+            if (isStealthMode) VelumViewColors.AMBER_SOFT else 0x20FFFFFF
+        )
+        stealthModeRow.icon.imageTintList = ColorStateList.valueOf(
+            if (isStealthMode) COLOR_AMBER else COLOR_TEXT_DIM
+        )
 
-        alphaChip.visibility = if (isStealthMode) View.VISIBLE else View.GONE
-        alphaChip.text = "透明度：$stealthAlphaLabel"
+        alphaRow.container.visibility = if (isStealthMode) View.VISIBLE else View.GONE
+        alphaRow.badge.text = stealthAlphaLabel
 
-        sizeChip.text = if (isLargePanel) "窗口尺寸：大窗" else "窗口尺寸：标准"
+        sizeRow.badge.text = if (isLargePanel) "大窗" else "标准"
+        sizeRow.badge.setTextColor(if (isLargePanel) COLOR_AMBER else COLOR_TEXT)
+        sizeRow.badge.background = optionBadgeDrawable(
+            if (isLargePanel) VelumViewColors.AMBER_SOFT else 0x20FFFFFF
+        )
 
-        autoCaptureChip.text = "启动盲拍 (${autoIntervalSec}s × ${autoShotsPerRound}张)"
-        autoCaptureChip.setTextColor(COLOR_AMBER)
+        autoCaptureRow.badge.text = "${autoIntervalSec}s×${autoShotsPerRound}"
+        autoCaptureRow.badge.setTextColor(COLOR_AMBER)
+        autoCaptureRow.badge.background = optionBadgeDrawable(VelumViewColors.AMBER_SOFT)
+        autoCaptureRow.icon.imageTintList = ColorStateList.valueOf(COLOR_AMBER)
+    }
+
+    fun updateDockedPullFeedback(progress: Float, dockSide: Int, isStealthMode: Boolean) {
+        val clamped = progress.coerceIn(0f, 1f)
+        val sign = if (dockSide == FloatingCameraPrefs.SIDE_LEFT) 1f else -1f
+        if (isStealthMode) {
+            if (clamped > 0f) {
+                stealthLine.animate().cancel()
+                stealthLine.translationX = sign * dp(10f) * clamped
+                stealthLine.scaleX = 1f + clamped * 0.55f
+                stealthLine.scaleY = 1f + clamped * 0.08f
+                stealthLine.alpha = 0.85f + clamped * 0.15f
+            } else if (stealthLine.translationX != 0f || stealthLine.scaleX != 1f || stealthLine.scaleY != 1f) {
+                stealthLine.animate()
+                    .translationX(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(120L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            }
+        } else {
+            if (clamped > 0f) {
+                standardCapsule.animate().cancel()
+                standardCapsule.translationX = sign * dp(8f) * clamped
+            } else if (standardCapsule.translationX != 0f) {
+                standardCapsule.animate()
+                    .translationX(0f)
+                    .setDuration(120L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            }
+        }
+    }
+
+    fun pulseBurstTick(isStealthMode: Boolean, isDockedVisible: Boolean) {
+        if (!isStealthMode || !isDockedVisible) return
+        stopStealthBreathing()
+        stealthLine.animate().cancel()
+        stealthLine.background = stealthLineColorDrawable(COLOR_AMBER)
+        stealthLine.alpha = 1f
+        stealthLine.scaleY = 1.12f
+        stealthLine.animate()
+            .alpha(0.55f)
+            .scaleY(1f)
+            .setDuration(140L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
     }
 
     fun showDockedPressFeedback(isStealthMode: Boolean, mode: CaptureMode) {
@@ -495,6 +698,12 @@ internal class FloatingOverlayViews(
         } else {
             standardCapsule.animate().scaleX(0.94f).scaleY(0.94f).setDuration(60).start()
         }
+    }
+
+    fun onPanelHidden() {
+        stopAudioStagePulse()
+        shutterMorphAnimator?.cancel()
+        shutterMorphAnimator = null
     }
 
     fun restoreDockedTouchVisual(
@@ -512,7 +721,13 @@ internal class FloatingOverlayViews(
                 force = true
             )
         }
-        standardCapsule.animate().scaleX(1f).scaleY(1f).setDuration(100).start()
+        standardCapsule.animate()
+            .translationX(0f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(110)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
     }
 
     fun pulseStealthLine(
@@ -569,6 +784,9 @@ internal class FloatingOverlayViews(
         }
 
         stealthLine.animate().cancel()
+        stealthLine.translationX = 0f
+        stealthLine.scaleX = 1f
+        stealthLine.scaleY = 1f
         when {
             isRecordingActive && !isRecordingPaused -> {
                 stealthLine.background = stealthLineColorDrawable(COLOR_CRIMSON)
@@ -734,6 +952,29 @@ internal class FloatingOverlayViews(
         }
 
         zoomChip.text = String.format(Locale.US, "%.1fx", state.currentZoomRatio)
+        val isAudioMode = state.captureMode == CaptureMode.AUDIO
+        zoomChip.visibility = if (isAudioMode) View.GONE else View.VISIBLE
+
+        renderAudioStage(
+            visible = isAudioMode && panelView.visibility == View.VISIBLE,
+            audioState = audioState
+        )
+
+        val isFront = state.lensFacing == CameraSelector.LENS_FACING_FRONT
+        if (lastPanelLensFacing != null && lastPanelLensFacing != state.lensFacing && panelView.visibility == View.VISIBLE) {
+            panelFlipRotation = (panelFlipRotation + 180f) % 360f
+            flipButton.animate()
+                .rotation(panelFlipRotation)
+                .setDuration(220L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
+        lastPanelLensFacing = state.lensFacing
+        val flipDisabled = isAudioMode || videoRecording || isBursting
+        flipButton.alpha = if (flipDisabled) 0.34f else 1f
+        flipButton.imageTintList = ColorStateList.valueOf(
+            if (isFront && !flipDisabled) COLOR_AMBER else COLOR_TEXT
+        )
 
         if (state.isRecording) {
             actionLeftChip.text = if (state.isPaused) "继续" else "暂停"
@@ -784,6 +1025,86 @@ internal class FloatingOverlayViews(
         )
     }
 
+    private fun renderAudioStage(visible: Boolean, audioState: AudioRecordingState) {
+        if (!visible) {
+            stopAudioStagePulse()
+            audioStageOverlay.visibility = View.GONE
+            return
+        }
+        audioStageOverlay.visibility = View.VISIBLE
+        when {
+            audioState.isRecording && !audioState.isPaused -> {
+                audioStageBadge.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(VelumViewColors.CRIMSON_SOFT)
+                    setStroke(dp(1f).coerceAtLeast(1), 0x52EF4444)
+                }
+                audioStageIcon.imageTintList = ColorStateList.valueOf(COLOR_CRIMSON)
+                audioStageTimer.text = Formatters.formatDuration(audioState.durationMs)
+                audioStageTimer.setTextColor(COLOR_TEXT)
+                audioStageHint.text = "录音中"
+                audioStageHint.setTextColor(COLOR_CRIMSON)
+                ensureAudioStagePulse()
+            }
+            audioState.isRecording && audioState.isPaused -> {
+                stopAudioStagePulse()
+                audioStageBadge.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(VelumViewColors.AMBER_SOFT)
+                    setStroke(dp(1f).coerceAtLeast(1), 0x52F59E0B)
+                }
+                audioStageIcon.imageTintList = ColorStateList.valueOf(COLOR_AMBER)
+                audioStageTimer.text = Formatters.formatDuration(audioState.durationMs)
+                audioStageTimer.setTextColor(COLOR_AMBER)
+                audioStageHint.text = "已暂停"
+                audioStageHint.setTextColor(COLOR_AMBER)
+            }
+            audioState.isStarting -> {
+                stopAudioStagePulse()
+                audioStageBadge.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(VelumViewColors.CRIMSON_SOFT)
+                    setStroke(dp(1f).coerceAtLeast(1), 0x52EF4444)
+                }
+                audioStageIcon.imageTintList = ColorStateList.valueOf(COLOR_CRIMSON)
+                audioStageTimer.text = "…"
+                audioStageTimer.setTextColor(COLOR_TEXT)
+                audioStageHint.text = "准备录音"
+                audioStageHint.setTextColor(COLOR_TEXT_DIM)
+            }
+            else -> {
+                stopAudioStagePulse()
+                audioStageBadge.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(VelumViewColors.EMERALD_SOFT)
+                    setStroke(dp(1f).coerceAtLeast(1), 0x4D10B981)
+                }
+                audioStageIcon.imageTintList = ColorStateList.valueOf(COLOR_EMERALD)
+                audioStageTimer.text = "录音"
+                audioStageTimer.setTextColor(COLOR_TEXT)
+                audioStageHint.text = "点击快门开始"
+                audioStageHint.setTextColor(COLOR_TEXT_DIM)
+            }
+        }
+    }
+
+    private fun ensureAudioStagePulse() {
+        if (audioStagePulse?.isRunning == true) return
+        audioStagePulse?.cancel()
+        audioStagePulse = ObjectAnimator.ofFloat(audioStageBadge, View.ALPHA, 1f, 0.55f).apply {
+            duration = 820L
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            start()
+        }
+    }
+
+    private fun stopAudioStagePulse() {
+        audioStagePulse?.cancel()
+        audioStagePulse = null
+        audioStageBadge.alpha = 1f
+    }
+
     private fun renderShutter(
         state: CameraSessionState,
         isStealthMode: Boolean,
@@ -791,23 +1112,40 @@ internal class FloatingOverlayViews(
         recording: Boolean
     ) {
         val video = state.captureMode == CaptureMode.VIDEO
-        val size = if (recording) dp(26f) else dp(44f)
+        val audio = state.captureMode == CaptureMode.AUDIO
+        val targetSize = if (recording) dp(26f) else dp(44f)
+        val targetRadius = if (recording) dp(7f).toFloat() else targetSize / 2f
         val color = when {
             recording -> COLOR_CRIMSON
             isBursting -> COLOR_AMBER
             video -> COLOR_CRIMSON
+            audio -> COLOR_EMERALD
             else -> COLOR_WHITE
         }
 
-        val params = shutterInner.layoutParams
-        if (params is FrameLayout.LayoutParams && params.width != size) {
-            shutterInner.layoutParams = FrameLayout.LayoutParams(size, size, Gravity.CENTER)
-        }
+        val wasRecording = lastShutterRecording
+        lastShutterRecording = recording
+        lastShutterColor = color
 
-        shutterInner.background = GradientDrawable().apply {
-            shape = if (recording) GradientDrawable.RECTANGLE else GradientDrawable.OVAL
-            cornerRadius = if (recording) dp(7f).toFloat() else size / 2f
-            setColor(color)
+        if (wasRecording != null && wasRecording != recording && panelView.visibility == View.VISIBLE) {
+            shutterMorphAnimator?.cancel()
+            val startSize = shutterInner.layoutParams.width.takeIf { it > 0 } ?: if (wasRecording) dp(26f) else dp(44f)
+            val startRadius = if (wasRecording) dp(7f).toFloat() else startSize / 2f
+            shutterMorphAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 160L
+                interpolator = DecelerateInterpolator()
+                addUpdateListener { anim ->
+                    val t = anim.animatedValue as Float
+                    val curSize = (startSize + (targetSize - startSize) * t).toInt()
+                    val curRadius = startRadius + (targetRadius - startRadius) * t
+                    applyShutterInnerShape(curSize, curRadius, lastShutterColor)
+                }
+                start()
+            }
+        } else if (shutterMorphAnimator?.isRunning != true) {
+            applyShutterInnerShape(targetSize, targetRadius, color)
+        } else {
+            (shutterInner.background as? GradientDrawable)?.setColor(color)
         }
 
         shutterOuter.background = ringDrawable(
@@ -819,27 +1157,92 @@ internal class FloatingOverlayViews(
         )
     }
 
-    private fun buildOverlayMenuItem(label: String, onClick: () -> Unit): TextView {
-        return TextView(context).apply {
-            text = label
-            textSize = 11.5f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(COLOR_TEXT)
+    private fun applyShutterInnerShape(sizePx: Int, cornerRadiusPx: Float, color: Int) {
+        val params = shutterInner.layoutParams
+        if (params is FrameLayout.LayoutParams && (params.width != sizePx || params.height != sizePx)) {
+            shutterInner.layoutParams = FrameLayout.LayoutParams(sizePx, sizePx, Gravity.CENTER)
+        }
+        shutterInner.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = cornerRadiusPx
+            setColor(color)
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun buildOverlayMenuRow(
+        iconRes: Int,
+        titleText: String,
+        initialBadge: String,
+        onClick: () -> Unit
+    ): OptionMenuRow {
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(10f), dp(7f), dp(10f), dp(7f))
+            isClickable = true
+            setPadding(dp(8f), dp(6.5f), dp(7f), dp(6.5f))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(10f).toFloat()
-                setColor(0x18FFFFFF)
+                setColor(0x16FFFFFF)
             }
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(5f) }
+            ).apply { bottomMargin = dp(4f) }
+            setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(65L).start()
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(110L).start()
+                }
+                false
+            }
             setOnClickListener { onClick() }
         }
+        val icon = ImageView(context).apply {
+            setImageResource(iconRes)
+            imageTintList = ColorStateList.valueOf(COLOR_TEXT_DIM)
+            scaleType = ImageView.ScaleType.CENTER_INSIDE
+            layoutParams = LinearLayout.LayoutParams(dp(15f), dp(15f)).apply {
+                marginEnd = dp(7f)
+            }
+        }
+        val title = TextView(context).apply {
+            text = titleText
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f)
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(COLOR_TEXT)
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val badge = TextView(context).apply {
+            text = initialBadge
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 9.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            fontFeatureSettings = "tnum"
+            setTextColor(COLOR_TEXT)
+            gravity = Gravity.CENTER
+            maxLines = 1
+            includeFontPadding = false
+            setPadding(dp(6f), dp(2.5f), dp(6f), dp(2.5f))
+            background = optionBadgeDrawable(0x20FFFFFF)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginStart = dp(6f) }
+        }
+        container.addView(icon)
+        container.addView(title)
+        container.addView(badge)
+        return OptionMenuRow(container, icon, title, badge)
+    }
+
+    private fun optionBadgeDrawable(color: Int): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(7f).toFloat()
+        setColor(color)
     }
 
     private fun topIconButton(iconRes: Int, description: String, onClick: () -> Unit): ImageView {

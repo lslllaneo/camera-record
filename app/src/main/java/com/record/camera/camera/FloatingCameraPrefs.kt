@@ -24,6 +24,10 @@ internal class FloatingCameraPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_LARGE_PANEL, false)
         set(value) = prefs.edit().putBoolean(KEY_LARGE_PANEL, value).apply()
 
+    var isStealthMode: Boolean
+        get() = prefs.getBoolean(KEY_STEALTH_MODE, true)
+        set(value) = prefs.edit().putBoolean(KEY_STEALTH_MODE, value).apply()
+
     var hasShownStealthHint: Boolean
         get() = prefs.getBoolean(KEY_STEALTH_HINT_SHOWN, false)
         set(value) = prefs.edit().putBoolean(KEY_STEALTH_HINT_SHOWN, value).apply()
@@ -64,6 +68,7 @@ internal class FloatingCameraPrefs(context: Context) {
         private const val KEY_DOCK_SIDE = "dock_side_v2"
         private const val KEY_DOCK_Y_FRACTION = "dock_y_fraction_v2"
         private const val KEY_LARGE_PANEL = "large_panel"
+        private const val KEY_STEALTH_MODE = "stealth_mode"
         private const val KEY_STEALTH_HINT_SHOWN = "stealth_hint_shown_v2"
         private const val KEY_STEALTH_ALPHA_LEVEL = "stealth_alpha_level"
         private const val DEFAULT_Y_FRACTION = 0.62f

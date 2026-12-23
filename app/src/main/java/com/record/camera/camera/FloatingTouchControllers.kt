@@ -3,6 +3,7 @@ package com.record.camera.camera
 import android.annotation.SuppressLint
 import android.os.Handler
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.WindowManager
 import kotlin.math.abs
@@ -30,6 +31,8 @@ internal object FloatingTouchControllers {
         dockSideProvider: () -> Int,
         onTouchDown: () -> Unit,
         onTouchFeedbackReset: () -> Unit,
+        onInwardPullProgress: (progress: Float) -> Unit,
+        onInwardPullAborted: () -> Unit,
         onInwardSwipeExpand: () -> Unit,
         onVerticalDrag: (lp: WindowManager.LayoutParams, newY: Int) -> Unit,
         onVerticalDragEnded: (lp: WindowManager.LayoutParams) -> Unit,
@@ -43,6 +46,7 @@ internal object FloatingTouchControllers {
         var downRawY = 0f
         var startY = 0
         var dragging = false
+        var inwardPulling = false
         var expandedBySwipe = false
         var longPressTriggered = false
         var pendingLongPress: Runnable? = null
@@ -62,6 +66,7 @@ internal object FloatingTouchControllers {
                     downRawY = event.rawY
                     startY = lp.y
                     dragging = false
+                    inwardPulling = false
                     expandedBySwipe = false
                     longPressTriggered = false
 
@@ -82,13 +87,26 @@ internal object FloatingTouchControllers {
                     val dy = event.rawY - downRawY
 
                     val isLeft = dockSideProvider() == FloatingCameraPrefs.SIDE_LEFT
-                    val pulledInward = if (isLeft) dx > swipeExpandPx else dx < -swipeExpandPx
-                    if (!dragging && pulledInward && abs(dx) > abs(dy) * 1.25f) {
-                        cancelLongPress()
-                        expandedBySwipe = true
-                        onTouchFeedbackReset()
-                        onInwardSwipeExpand()
-                        return@setOnTouchListener true
+                    val inwardPx = if (isLeft) dx else -dx
+                    if (!dragging) {
+                        if (inwardPulling && abs(dy) > touchSlopPx && abs(dy) >= abs(dx) * 1.15f) {
+                            inwardPulling = false
+                            onInwardPullProgress(0f)
+                            dragging = true
+                        } else if (inwardPulling || (inwardPx > touchSlopPx * 0.8f && abs(dx) > abs(dy) * 1.15f)) {
+                            cancelLongPress()
+                            inwardPulling = true
+                            val progress = (inwardPx / swipeExpandPx.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            onInwardPullProgress(progress)
+                            if (inwardPx >= swipeExpandPx && abs(dx) > abs(dy) * 1.1f) {
+                                expandedBySwipe = true
+                                inwardPulling = false
+                                onInwardPullProgress(0f)
+                                onTouchFeedbackReset()
+                                onInwardSwipeExpand()
+                            }
+                            return@setOnTouchListener true
+                        }
                     }
 
                     if (!dragging && (abs(dy) > touchSlopPx || abs(dx) > touchSlopPx)) {
@@ -106,10 +124,17 @@ internal object FloatingTouchControllers {
 
                 MotionEvent.ACTION_UP -> {
                     cancelLongPress()
+                    if (inwardPulling) {
+                        onInwardPullProgress(0f)
+                    }
                     onTouchFeedbackReset()
 
                     when {
                         expandedBySwipe -> expandedBySwipe = false
+                        inwardPulling -> {
+                            inwardPulling = false
+                            onInwardPullAborted()
+                        }
                         dragging -> onVerticalDragEnded(lp)
                         longPressTriggered -> onLongPressReleased()
                         stealth -> {
@@ -122,6 +147,10 @@ internal object FloatingTouchControllers {
 
                 MotionEvent.ACTION_CANCEL -> {
                     cancelLongPress()
+                    if (inwardPulling) {
+                        inwardPulling = false
+                        onInwardPullProgress(0f)
+                    }
                     onTouchFeedbackReset()
                     onCancelled(longPressTriggered)
                     true
@@ -148,6 +177,7 @@ internal object FloatingTouchControllers {
         onMove: (lp: WindowManager.LayoutParams, newX: Int, newY: Int) -> Unit,
         onReleased: (lp: WindowManager.LayoutParams) -> Unit,
         onTapPreview: (x: Float, y: Float) -> Unit,
+        onPinchZoomDelta: ((scaleFactor: Float) -> Unit)? = null,
         onInteractionEnd: () -> Unit
     ) {
         var startRawX = 0f
@@ -155,9 +185,40 @@ internal object FloatingTouchControllers {
         var startX = 0
         var startY = 0
         var moved = false
+        var usedMultiTouch = false
+
+        val scaleDetector = onPinchZoomDelta?.let { onZoom ->
+            ScaleGestureDetector(
+                handle.context,
+                object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                    override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+                        usedMultiTouch = true
+                        moved = false
+                        return true
+                    }
+
+                    override fun onScale(detector: ScaleGestureDetector): Boolean {
+                        val factor = detector.scaleFactor
+                        if (factor.isFinite() && factor > 0f && abs(factor - 1f) > 0.002f) {
+                            onZoom(factor)
+                        }
+                        return true
+                    }
+                }
+            )
+        }
 
         handle.setOnTouchListener { _, event ->
             val lp = layoutParamsProvider() ?: return@setOnTouchListener false
+            scaleDetector?.onTouchEvent(event)
+            if (event.pointerCount > 1) {
+                if (moved) {
+                    onReleased(lp)
+                    moved = false
+                }
+                usedMultiTouch = true
+            }
+
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     onDown()
@@ -166,10 +227,14 @@ internal object FloatingTouchControllers {
                     startX = lp.x
                     startY = lp.y
                     moved = false
+                    usedMultiTouch = false
                     true
                 }
 
                 MotionEvent.ACTION_MOVE -> {
+                    if (usedMultiTouch || scaleDetector?.isInProgress == true) {
+                        return@setOnTouchListener true
+                    }
                     val dx = event.rawX - startRawX
                     val dy = event.rawY - startRawY
                     if (!moved && (abs(dx) > touchSlopPx || abs(dy) > touchSlopPx)) {
@@ -182,23 +247,29 @@ internal object FloatingTouchControllers {
                 }
 
                 MotionEvent.ACTION_UP -> {
-                    if (moved) {
-                        onReleased(lp)
-                    } else if (allowTapToFocus) {
-                        onTapPreview(event.x, event.y)
+                    if (!usedMultiTouch) {
+                        if (moved) {
+                            onReleased(lp)
+                        } else if (allowTapToFocus) {
+                            onTapPreview(event.x, event.y)
+                        }
                     }
+                    moved = false
+                    usedMultiTouch = false
                     onInteractionEnd()
                     true
                 }
 
                 MotionEvent.ACTION_CANCEL -> {
-                    if (moved) {
+                    if (moved && !usedMultiTouch) {
                         onReleased(lp)
                     }
+                    moved = false
+                    usedMultiTouch = false
                     true
                 }
 
-                else -> false
+                else -> true
             }
         }
     }

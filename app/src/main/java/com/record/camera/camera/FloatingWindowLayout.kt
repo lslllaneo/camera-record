@@ -106,12 +106,13 @@ internal class FloatingWindowLayout(
     fun applyExpandedParams(
         lp: WindowManager.LayoutParams,
         dockSide: Int,
-        isLargePanel: Boolean
+        isLargePanel: Boolean,
+        centerY: Int? = null
     ) {
         val safe = safeRect()
         val w = panelWidthPx(isLargePanel)
         val h = panelHeightPx(isLargePanel)
-        val centerY = if (lp.height > 0) lp.y + lp.height / 2 else safe.centerY()
+        val center = centerY ?: if (lp.height > 0) lp.y + lp.height / 2 else safe.centerY()
         lp.width = w
         lp.height = h
         lp.x = if (dockSide == FloatingCameraPrefs.SIDE_LEFT) {
@@ -119,7 +120,7 @@ internal class FloatingWindowLayout(
         } else {
             (safe.right - w).coerceAtLeast(safe.left)
         }
-        lp.y = (centerY - h / 2).coerceIn(safe.top, (safe.bottom - h).coerceAtLeast(safe.top))
+        lp.y = (center - h / 2).coerceIn(safe.top, (safe.bottom - h).coerceAtLeast(safe.top))
     }
 
     fun applyDockedParams(
