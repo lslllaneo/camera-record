@@ -37,6 +37,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -49,8 +52,15 @@ import kotlinx.coroutines.launch
  */
 class FloatingCameraService : LifecycleService() {
 
+    private enum class OverlayDisplayState {
+        DOCKED,
+        DOCK_MENU,
+        EXPANDED_PANEL
+    }
+
     private val app: VelumApplication get() = application as VelumApplication
     private val sessionManager: CameraSessionManager get() = app.cameraSessionManager
+    private val audioRecordingManager: AudioRecordingManager get() = app.audioRecordingManager
 
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -71,7 +81,8 @@ class FloatingCameraService : LifecycleService() {
     // Mode & UI state
     private var isStealthMode = true
     private var isLargePanel = false
-    private var expanded = false
+    private var displayState = OverlayDisplayState.DOCKED
+    private val expanded: Boolean get() = displayState == OverlayDisplayState.EXPANDED_PANEL
     private var dockSide = FloatingCameraPrefs.SIDE_RIGHT
 
     // Capture & lifecycle state
@@ -96,6 +107,7 @@ class FloatingCameraService : LifecycleService() {
     private var teardownCompleted = false
     private var startedForeground = false
     private var lastNotificationKey: String = ""
+    private var wasAnyRecordingActive = false
 
     // ---------------------------------------------------------------- lifecycle
 
@@ -117,8 +129,21 @@ class FloatingCameraService : LifecycleService() {
         )
 
         scope.launch {
-            sessionManager.state.collect { state ->
-                if (views != null) render(state)
+            val projectedAudioFlow = audioRecordingManager.state
+                .map { audio ->
+                    AudioRecordingState(
+                        isRecording = audio.isRecording,
+                        isStarting = audio.isStarting,
+                        isPaused = audio.isPaused,
+                        durationMs = (audio.durationMs / 1000L) * 1000L
+                    )
+                }
+                .distinctUntilChanged()
+
+            combine(sessionManager.state, projectedAudioFlow) { cameraState, audioState ->
+                cameraState to audioState
+            }.collect { (cameraState, audioState) ->
+                if (views != null) render(cameraState, audioState)
             }
         }
     }
@@ -127,11 +152,20 @@ class FloatingCameraService : LifecycleService() {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
             ACTION_SHOW -> showOverlay()
-            ACTION_TOGGLE_EXPAND -> if (expanded) dock() else expand()
+            ACTION_TOGGLE_EXPAND -> when (displayState) {
+                OverlayDisplayState.EXPANDED_PANEL -> dock()
+                OverlayDisplayState.DOCK_MENU,
+                OverlayDisplayState.DOCKED -> expand()
+            }
             ACTION_TOGGLE_STEALTH -> toggleStealthMode(fromNotification = true)
             ACTION_TOGGLE_PAUSE -> {
-                sessionManager.togglePauseRecording()
-                haptics.recordingPaused()
+                if (sessionManager.state.value.isRecording) {
+                    sessionManager.togglePauseRecording()
+                    haptics.recordingPaused()
+                } else if (audioRecordingManager.state.value.isRecording) {
+                    audioRecordingManager.togglePause()
+                    haptics.recordingPaused()
+                }
             }
             ACTION_STOP -> teardown()
         }
@@ -142,13 +176,16 @@ class FloatingCameraService : LifecycleService() {
         super.onConfigurationChanged(newConfig)
         val lp = layoutParams ?: return
         handler.post {
-            if (expanded) {
-                windowLayout.clampPanel(lp, isLargePanel)
-            } else {
-                windowLayout.applyDockedParams(lp, dockSide, isStealthMode, centerY = null)
+            when (displayState) {
+                OverlayDisplayState.EXPANDED_PANEL -> windowLayout.clampPanel(lp, isLargePanel)
+                OverlayDisplayState.DOCK_MENU -> {
+                    val hasLiveStatus = views?.dockMenuView?.isShowingLiveStatus == true
+                    windowLayout.applyDockMenuParams(lp, dockSide, centerY = null, hasLiveStatus = hasLiveStatus)
+                }
+                OverlayDisplayState.DOCKED -> windowLayout.applyDockedParams(lp, dockSide, isStealthMode, centerY = null)
             }
             applyLayoutParams()
-            windowLayout.updateGestureExclusion(views?.tabView, expanded)
+            windowLayout.updateGestureExclusion(views?.tabView, displayState != OverlayDisplayState.DOCKED)
         }
     }
 
@@ -216,7 +253,7 @@ class FloatingCameraService : LifecycleService() {
                 teardown()
                 return@ensureCameraBound
             }
-            render(sessionManager.state.value)
+            renderCurrentState()
             if (!expanded) {
                 scheduleIdleCameraRelease()
             }
@@ -287,13 +324,14 @@ class FloatingCameraService : LifecycleService() {
                 }
 
                 override fun onSwitchLens() {
+                    val state = sessionManager.state.value
+                    if (state.captureMode == CaptureMode.AUDIO) {
+                        resetAutoHide()
+                        return
+                    }
                     haptics.uiTap()
                     views?.setOptionsMenuOpen(false)
                     switchLens()
-                    views?.renderDockMenu(
-                        sessionManager.state.value.captureMode,
-                        lensLabel()
-                    )
                     resetAutoHide()
                 }
 
@@ -301,15 +339,16 @@ class FloatingCameraService : LifecycleService() {
                     val state = sessionManager.state.value
                     if (state.isRecording || state.isStartingRecording || isBursting) {
                         showShortToast("拍摄中无法切换模式")
+                        resetAutoHide()
                         return
                     }
                     sessionManager.setCaptureMode(mode)
                     if (mode == CaptureMode.AUDIO) {
                         sessionManager.unbindOverlay(triggerHandback = false)
                     }
-                    views?.renderDockMenu(mode, lensLabel())
-                    render(sessionManager.state.value)
+                    renderCurrentState()
                     haptics.uiTap()
+                    resetAutoHide()
                 }
 
                 override fun onCycleCaptureMode() {
@@ -322,7 +361,6 @@ class FloatingCameraService : LifecycleService() {
                 }
 
                 override fun onOpenPanel() {
-                    views?.setDockMenuOpen(false)
                     expand()
                     haptics.uiTap()
                 }
@@ -336,8 +374,13 @@ class FloatingCameraService : LifecycleService() {
         attachAllGestures(overlay)
         overlay.setDockMenuSideProvider { dockSide == FloatingCameraPrefs.SIDE_LEFT }
         overlay.setDockMenuSwipeHandler { closeDockMenu() }
+        overlay.setOutsideTouchListener {
+            if (displayState == OverlayDisplayState.DOCK_MENU) {
+                closeDockMenu()
+            }
+        }
 
-        expanded = !isStealthMode
+        displayState = if (isStealthMode) OverlayDisplayState.DOCKED else OverlayDisplayState.EXPANDED_PANEL
         if (expanded) {
             overlay.tabView.visibility = View.GONE
             overlay.panelView.visibility = View.VISIBLE
@@ -345,7 +388,13 @@ class FloatingCameraService : LifecycleService() {
         } else {
             overlay.panelView.visibility = View.GONE
             overlay.tabView.visibility = View.VISIBLE
-            overlay.applyDockedVisuals(dockSide, isStealthMode, isRecordingActive())
+            overlay.applyDockedVisuals(
+                dockSide = dockSide,
+                isStealthMode = isStealthMode,
+                isRecordingActive = isRecordingActive(),
+                isRecordingPaused = isRecordingPaused(),
+                isBursting = isBursting
+            )
             val safe = windowLayout.safeRect()
             val centerY = safe.top + (safe.height() * prefs.dockYFraction).toInt()
             windowLayout.applyDockedParams(params, dockSide, isStealthMode, centerY)
@@ -363,7 +412,7 @@ class FloatingCameraService : LifecycleService() {
             sessionManager.attachPreviewSurface(overlay.previewSurface)
         }
         syncPanelStyle()
-        render(sessionManager.state.value)
+        renderCurrentState()
         windowLayout.updateGestureExclusion(overlay.tabView, expanded)
 
         if (!expanded && isStealthMode) {
@@ -389,9 +438,16 @@ class FloatingCameraService : LifecycleService() {
             dockSideProvider = { dockSide },
             onTouchDown = {
                 cancelIdleCameraRelease()
-                views?.showDockedPressFeedback(isStealthMode)
+                views?.showDockedPressFeedback(isStealthMode, sessionManager.state.value.captureMode)
             },
-            onTouchFeedbackReset = { views?.restoreDockedTouchVisual(isRecordingActive()) },
+            onTouchFeedbackReset = {
+                views?.restoreDockedTouchVisual(
+                    isStealthMode = isStealthMode,
+                    isRecordingActive = isRecordingActive(),
+                    isRecordingPaused = isRecordingPaused(),
+                    isBursting = isBursting
+                )
+            },
             onInwardSwipeExpand = {
                 haptics.uiTap()
                 openDockMenu()
@@ -749,9 +805,15 @@ class FloatingCameraService : LifecycleService() {
                 isCapturingSingle = false
                 if (ok) {
                     haptics.photoSaved()
+                    if (isStealthMode && displayState == OverlayDisplayState.DOCKED) {
+                        pulseStealthLine(FloatingOverlayViews.COLOR_EMERALD, 0.90f, 380L)
+                    }
                     showTransientStatus(if (isStealthMode) "✓" else "已保存")
                 } else {
                     haptics.error()
+                    if (isStealthMode && displayState == OverlayDisplayState.DOCKED) {
+                        pulseStealthLine(FloatingOverlayViews.COLOR_CRIMSON, 0.90f, 420L)
+                    }
                     if (!silent) showShortToast("拍照失败，请重试")
                 }
                 if (!expanded) scheduleIdleCameraRelease()
@@ -779,11 +841,11 @@ class FloatingCameraService : LifecycleService() {
                     if (!notifiedStart && sessionManager.state.value.isRecording) {
                         notifiedStart = true
                         haptics.recordingStarted()
-                        if (isStealthMode && !expanded) {
+                        if (isStealthMode && displayState == OverlayDisplayState.DOCKED) {
                             pulseStealthLine(FloatingOverlayViews.COLOR_CRIMSON, 0.9f, 500L)
                         }
                     }
-                    render(sessionManager.state.value)
+                    renderCurrentState()
                 },
                 onRecordingFinished = { onOverlayRecordingFinished() }
             )
@@ -797,7 +859,7 @@ class FloatingCameraService : LifecycleService() {
             return
         }
         showTransientStatus(if (isStealthMode) "✓" else "录像已保存")
-        render(sessionManager.state.value)
+        renderCurrentState()
         updateNotification()
         resetAutoHide()
         if (!expanded) scheduleIdleCameraRelease()
@@ -805,8 +867,14 @@ class FloatingCameraService : LifecycleService() {
 
     private fun onBottomLeftChipTap() {
         val state = sessionManager.state.value
+        val audioState = audioRecordingManager.state.value
         if (state.isRecording) {
             sessionManager.togglePauseRecording()
+            haptics.recordingPaused()
+            return
+        }
+        if (state.captureMode == CaptureMode.AUDIO && audioState.isRecording) {
+            audioRecordingManager.togglePause()
             haptics.recordingPaused()
             return
         }
@@ -817,11 +885,12 @@ class FloatingCameraService : LifecycleService() {
         sessionManager.setCaptureMode(
             if (state.captureMode == CaptureMode.VIDEO) CaptureMode.PHOTO else CaptureMode.VIDEO
         )
-        render(sessionManager.state.value)
+        renderCurrentState()
     }
 
     private fun switchLens() {
         val state = sessionManager.state.value
+        if (state.captureMode == CaptureMode.AUDIO) return
         if (state.isRecording || state.isStartingRecording || isBursting) {
             if (!isStealthMode) showShortToast("录制中无法切换摄像头")
             return
@@ -836,16 +905,22 @@ class FloatingCameraService : LifecycleService() {
                 haptics.error()
                 if (!isStealthMode) showShortToast("切换摄像头失败")
             }
-            render(sessionManager.state.value)
+            renderCurrentState()
         }
     }
 
     private fun toggleStealthMode(fromNotification: Boolean) {
         isStealthMode = !isStealthMode
         syncPanelStyle()
-        views?.applyDockedVisuals(dockSide, isStealthMode, isRecordingActive())
+        views?.applyDockedVisuals(
+            dockSide = dockSide,
+            isStealthMode = isStealthMode,
+            isRecordingActive = isRecordingActive(),
+            isRecordingPaused = isRecordingPaused(),
+            isBursting = isBursting
+        )
 
-        if (!expanded) {
+        if (displayState == OverlayDisplayState.DOCKED) {
             layoutParams?.let { lp ->
                 windowLayout.applyDockedParams(lp, dockSide, isStealthMode, centerY = null)
                 applyLayoutParams()
@@ -861,7 +936,7 @@ class FloatingCameraService : LifecycleService() {
         if (!fromNotification) {
             showTransientStatus(if (isStealthMode) "隐蔽模式" else "标准小窗")
         }
-        render(sessionManager.state.value)
+        renderCurrentState()
         updateNotification()
     }
 
@@ -907,7 +982,7 @@ class FloatingCameraService : LifecycleService() {
                     onFrameCaptured = { count ->
                         burstCount = count
                         haptics.burstTick()
-                        render(sessionManager.state.value)
+                        renderCurrentState()
                     }
                 )
             } finally {
@@ -923,7 +998,7 @@ class FloatingCameraService : LifecycleService() {
                     if (!silent) showShortToast("连拍失败，请重试")
                 }
                 burstCount = 0
-                render(sessionManager.state.value)
+                renderCurrentState()
                 resetAutoHide()
                 if (!expanded) scheduleIdleCameraRelease()
             }
@@ -932,8 +1007,13 @@ class FloatingCameraService : LifecycleService() {
 
     private fun stopBurst(silent: Boolean) {
         isBursting = false
-        if (silent && !expanded) {
-            views?.restoreDockedTouchVisual(isRecordingActive())
+        if (silent && displayState == OverlayDisplayState.DOCKED) {
+            views?.restoreDockedTouchVisual(
+                isStealthMode = isStealthMode,
+                isRecordingActive = isRecordingActive(),
+                isRecordingPaused = isRecordingPaused(),
+                isBursting = false
+            )
         }
     }
 
@@ -985,18 +1065,21 @@ class FloatingCameraService : LifecycleService() {
     private fun expand() {
         val lp = layoutParams ?: return
         val overlay = views ?: return
-        if (expanded) {
+        if (displayState == OverlayDisplayState.EXPANDED_PANEL) {
             resetAutoHide()
             return
         }
         tabGestureHandle?.cancelPending()
         cancelIdleCameraRelease()
         handler.removeCallbacks(autoHideRunnable)
+        overlay.dockMenuView.cancelAnimations()
 
-        expanded = true
+        displayState = OverlayDisplayState.EXPANDED_PANEL
+        windowLayout.setWatchOutsideTouch(lp, false)
         windowLayout.applyExpandedParams(lp, dockSide, isLargePanel)
         applyLayoutParams()
 
+        overlay.dockMenu.visibility = View.GONE
         overlay.tabView.visibility = View.GONE
         windowLayout.updateGestureExclusion(overlay.tabView, expanded = true)
 
@@ -1011,7 +1094,7 @@ class FloatingCameraService : LifecycleService() {
         sessionManager.attachPreviewSurface(overlay.previewSurface)
         ensureCameraBound { ready ->
             if (!ready && !isStealthMode) showShortToast("相机未就绪")
-            render(sessionManager.state.value)
+            renderCurrentState()
         }
         updateNotification()
         resetAutoHide()
@@ -1020,39 +1103,79 @@ class FloatingCameraService : LifecycleService() {
     private fun openDockMenu() {
         val lp = layoutParams ?: return
         val overlay = views ?: return
-        if (expanded) return
+        if (displayState != OverlayDisplayState.DOCKED) return
         tabGestureHandle?.cancelPending()
         cancelIdleCameraRelease()
         handler.removeCallbacks(autoHideRunnable)
-        overlay.setDockMenuOpen(true)
-        overlay.renderDockMenu(sessionManager.state.value.captureMode, lensLabel())
-        windowLayout.applyDockMenuParams(lp, dockSide, lp.y + lp.height / 2)
+
+        displayState = OverlayDisplayState.DOCK_MENU
+        val centerY = lp.y + lp.height / 2
+        overlay.setDockMenuOpen(true, dockSide)
+        overlay.dockMenuView.render(
+            cameraState = sessionManager.state.value,
+            audioState = audioRecordingManager.state.value,
+            isBursting = isBursting,
+            burstCount = burstCount,
+            transientStatus = transientStatus
+        )
+        windowLayout.setWatchOutsideTouch(lp, true)
+        windowLayout.applyDockMenuParams(lp, dockSide, centerY, overlay.dockMenuView.isShowingLiveStatus)
         applyLayoutParams()
+        windowLayout.updateGestureExclusion(overlay.tabView, expanded = true)
+        overlay.dockMenuView.animateIn(dockSide == FloatingCameraPrefs.SIDE_LEFT)
         resetAutoHide()
     }
 
-    private fun lensLabel(): String {
-        return if (sessionManager.state.value.lensFacing ==
-            androidx.camera.core.CameraSelector.LENS_FACING_FRONT
-        ) "前摄" else "后摄"
-    }
-
-    private fun closeDockMenu() {
+    private fun closeDockMenu(animated: Boolean = true) {
         val lp = layoutParams ?: return
         val overlay = views ?: return
-        if (overlay.dockMenu.visibility != View.VISIBLE) return
-        overlay.setDockMenuOpen(false)
-        windowLayout.applyDockedParams(lp, dockSide, isStealthMode, lp.y + lp.height / 2)
-        applyLayoutParams()
+        if (displayState != OverlayDisplayState.DOCK_MENU) return
+
+        displayState = OverlayDisplayState.DOCKED
+        handler.removeCallbacks(autoHideRunnable)
+        windowLayout.setWatchOutsideTouch(lp, false)
+        val centerY = lp.y + lp.height / 2
+
+        val finishClose = {
+            if (displayState == OverlayDisplayState.DOCKED && views === overlay) {
+                overlay.setDockMenuOpen(false, dockSide)
+                overlay.applyDockedVisuals(
+                    dockSide = dockSide,
+                    isStealthMode = isStealthMode,
+                    isRecordingActive = isRecordingActive(),
+                    isRecordingPaused = isRecordingPaused(),
+                    isBursting = isBursting
+                )
+                windowLayout.applyDockedParams(lp, dockSide, isStealthMode, centerY)
+                applyLayoutParams()
+                overlay.tabView.alpha = 0f
+                overlay.tabView.animate().alpha(1f).setDuration(110).withEndAction {
+                    windowLayout.updateGestureExclusion(overlay.tabView, expanded = false)
+                }.start()
+                scheduleIdleCameraRelease()
+            }
+        }
+
+        if (animated) {
+            overlay.dockMenuView.animateOut(dockSide == FloatingCameraPrefs.SIDE_LEFT, finishClose)
+        } else {
+            overlay.dockMenuView.cancelAnimations()
+            finishClose()
+        }
     }
 
     private fun dock() {
         val lp = layoutParams ?: return
-        if (!expanded) return
+        if (displayState == OverlayDisplayState.DOCK_MENU) {
+            closeDockMenu()
+            return
+        }
+        if (displayState != OverlayDisplayState.EXPANDED_PANEL) return
 
         windowLayout.cancelAnimations()
-        expanded = false
-        views?.setDockMenuOpen(false)
+        displayState = OverlayDisplayState.DOCKED
+        windowLayout.setWatchOutsideTouch(lp, false)
+        views?.setDockMenuOpen(false, dockSide)
         views?.setOptionsMenuOpen(false)
         handler.removeCallbacks(autoHideRunnable)
         if (isBursting) stopBurst(silent = isStealthMode)
@@ -1081,7 +1204,13 @@ class FloatingCameraService : LifecycleService() {
                 // Detach Preview surface before hiding PreviewView so CameraX doesn't
                 // stall subsequent blind captures waiting on a GONE TextureView.
                 sessionManager.detachPreviewSurface(overlay.previewSurface)
-                overlay.applyDockedVisuals(dockSide, isStealthMode, isRecordingActive())
+                overlay.applyDockedVisuals(
+                    dockSide = dockSide,
+                    isStealthMode = isStealthMode,
+                    isRecordingActive = isRecordingActive(),
+                    isRecordingPaused = isRecordingPaused(),
+                    isBursting = isBursting
+                )
                 windowLayout.applyDockedParams(lp, dockSide, isStealthMode, centerY)
                 applyLayoutParams()
                 overlay.panelView.visibility = View.GONE
@@ -1101,17 +1230,29 @@ class FloatingCameraService : LifecycleService() {
     }
 
     private val autoHideRunnable = Runnable {
-        if (!expanded || !isStealthMode) return@Runnable
-        val state = sessionManager.state.value
-        if (isBursting || state.isRecording || state.isStartingRecording) return@Runnable
-        dock()
+        when (displayState) {
+            OverlayDisplayState.DOCK_MENU -> closeDockMenu()
+            OverlayDisplayState.EXPANDED_PANEL -> {
+                if (!isStealthMode) return@Runnable
+                if (isBursting || isRecordingActive()) return@Runnable
+                dock()
+            }
+            OverlayDisplayState.DOCKED -> Unit
+        }
     }
 
     private fun resetAutoHide() {
         handler.removeCallbacks(autoHideRunnable)
-        val state = sessionManager.state.value
-        if (expanded && isStealthMode && !state.isRecording && !state.isStartingRecording && !isBursting) {
-            handler.postDelayed(autoHideRunnable, STEALTH_AUTO_HIDE_MS)
+        when (displayState) {
+            OverlayDisplayState.DOCK_MENU -> {
+                handler.postDelayed(autoHideRunnable, DOCK_MENU_AUTO_HIDE_MS)
+            }
+            OverlayDisplayState.EXPANDED_PANEL -> {
+                if (isStealthMode && !isRecordingActive() && !isBursting) {
+                    handler.postDelayed(autoHideRunnable, STEALTH_AUTO_HIDE_MS)
+                }
+            }
+            OverlayDisplayState.DOCKED -> Unit
         }
     }
 
@@ -1129,15 +1270,42 @@ class FloatingCameraService : LifecycleService() {
         )
     }
 
-    private fun render(state: CameraSessionState) {
-        views?.render(
+    private fun renderCurrentState() {
+        render(sessionManager.state.value, audioRecordingManager.state.value)
+    }
+
+    private fun render(state: CameraSessionState, audioState: AudioRecordingState) {
+        val dockHeightChanged = views?.render(
             state = state,
+            audioState = audioState,
             isStealthMode = isStealthMode,
             isBursting = isBursting,
             burstCount = burstCount,
             transientStatus = transientStatus
-        )
-        val key = "$isStealthMode/$expanded/${state.isRecording}/${state.isPaused}/${state.recordingDurationMs / 1000}"
+        ) == true
+
+        if (dockHeightChanged && displayState == OverlayDisplayState.DOCK_MENU) {
+            val lp = layoutParams
+            val overlay = views
+            if (lp != null && overlay != null) {
+                windowLayout.applyDockMenuParams(
+                    lp = lp,
+                    dockSide = dockSide,
+                    centerY = lp.y + lp.height / 2,
+                    hasLiveStatus = overlay.dockMenuView.isShowingLiveStatus
+                )
+                applyLayoutParams()
+            }
+        }
+
+        val nowAnyRecordingActive = state.isRecording || state.isStartingRecording ||
+            audioState.isRecording || audioState.isStarting
+        if (wasAnyRecordingActive && !nowAnyRecordingActive && displayState == OverlayDisplayState.EXPANDED_PANEL) {
+            resetAutoHide()
+        }
+        wasAnyRecordingActive = nowAnyRecordingActive
+
+        val key = "$isStealthMode/$displayState/${state.captureMode}/${state.isStartingRecording}/${state.isRecording}/${state.isPaused}/${state.recordingDurationMs / 1000}/${audioState.isStarting}/${audioState.isRecording}/${audioState.isPaused}/${audioState.durationMs / 1000}"
         if (key != lastNotificationKey) {
             lastNotificationKey = key
             updateNotification()
@@ -1148,12 +1316,12 @@ class FloatingCameraService : LifecycleService() {
         transientStatus = text
         handler.removeCallbacks(clearTransientStatusRunnable)
         handler.postDelayed(clearTransientStatusRunnable, 1300L)
-        render(sessionManager.state.value)
+        renderCurrentState()
     }
 
     private val clearTransientStatusRunnable = Runnable {
         transientStatus = null
-        render(sessionManager.state.value)
+        renderCurrentState()
     }
 
     private fun pulseStealthLine(color: Int, peakAlpha: Float, settleMs: Long) {
@@ -1162,8 +1330,9 @@ class FloatingCameraService : LifecycleService() {
             peakAlpha = peakAlpha,
             settleMs = settleMs,
             isStealthMode = isStealthMode,
-            expanded = expanded,
-            isRecordingActiveProvider = { isRecordingActive() }
+            isDockedVisible = displayState == OverlayDisplayState.DOCKED,
+            isRecordingActiveProvider = { isRecordingActive() },
+            isRecordingPausedProvider = { isRecordingPaused() }
         )
     }
 
@@ -1173,9 +1342,20 @@ class FloatingCameraService : LifecycleService() {
         runCatching { windowManager.updateViewLayout(root, lp) }
     }
 
+    private fun isAudioRecordingActive(): Boolean {
+        val a = audioRecordingManager.state.value
+        return a.isRecording || a.isStarting
+    }
+
     private fun isRecordingActive(): Boolean {
         val s = sessionManager.state.value
-        return s.isRecording || s.isStartingRecording
+        return s.isRecording || s.isStartingRecording || isAudioRecordingActive()
+    }
+
+    private fun isRecordingPaused(): Boolean {
+        val s = sessionManager.state.value
+        val a = audioRecordingManager.state.value
+        return (s.isRecording && s.isPaused) || (a.isRecording && a.isPaused)
     }
 
     // ------------------------------------------------------------ notifications
@@ -1199,18 +1379,37 @@ class FloatingCameraService : LifecycleService() {
 
     private fun buildNotification(): Notification {
         val state = sessionManager.state.value
-        val timeText = Formatters.formatDuration(state.recordingDurationMs)
+        val audioState = audioRecordingManager.state.value
+        val videoTimeText = Formatters.formatDuration(state.recordingDurationMs)
+        val audioTimeText = Formatters.formatDuration(audioState.durationMs)
 
         val title = when {
-            state.isRecording && state.isPaused -> "Velum · 已暂停 $timeText"
-            state.isRecording -> if (isStealthMode) "Velum · 运行中 $timeText" else "悬浮相机 · 录像中 $timeText"
+            state.isRecording && state.isPaused -> "Velum · 已暂停 $videoTimeText"
+            state.isRecording -> if (isStealthMode) "Velum · 运行中 $videoTimeText" else "悬浮相机 · 录像中 $videoTimeText"
             state.isStartingRecording -> "Velum · 准备中…"
+            audioState.isRecording && audioState.isPaused -> "Velum · 录音已暂停 $audioTimeText"
+            audioState.isRecording -> if (isStealthMode) "Velum · 运行中 $audioTimeText" else "悬浮相机 · 录音中 $audioTimeText"
+            audioState.isStarting -> "Velum · 准备录音…"
             isStealthMode -> "Velum · 隐蔽悬浮待命"
             else -> "悬浮相机已就绪"
         }
 
         val text = when {
             state.isRecording -> "单击边缘条结束录制，长按暂停/继续"
+            audioState.isRecording -> when {
+                isStealthMode && displayState == OverlayDisplayState.DOCKED && state.captureMode == CaptureMode.AUDIO ->
+                    "单击边缘条结束录音"
+                isStealthMode && displayState == OverlayDisplayState.DOCKED && state.captureMode == CaptureMode.PHOTO ->
+                    "后台录音进行中 · 单击边缘条盲拍"
+                isStealthMode && displayState == OverlayDisplayState.DOCKED ->
+                    "后台录音进行中 · 向内滑切换拍照或录音"
+                expanded && state.captureMode == CaptureMode.AUDIO ->
+                    "后台录音进行中 · 点击快门结束录音"
+                expanded ->
+                    "后台录音进行中 · 拖动预览区移位或甩出贴边"
+                else ->
+                    "后台录音进行中 · 点击边缘胶囊展开控制"
+            }
             app.appSettings.state.value.floatingVolumeKeyShortcut && !volumeKeyShortcutEnabled ->
                 "音量键服务未连接，可在系统无障碍设置中检查 Velum"
             isStealthMode -> if (volumeKeyShortcutEnabled) {
@@ -1232,8 +1431,9 @@ class FloatingCameraService : LifecycleService() {
             .setShowWhen(false)
             .setContentIntent(ServiceNotifications.openMainAppPendingIntent(this, 10))
 
-        if (state.isRecording) {
-            val pauseLabel = if (state.isPaused) "继续" else "暂停"
+        if (state.isRecording || audioState.isRecording) {
+            val paused = if (state.isRecording) state.isPaused else audioState.isPaused
+            val pauseLabel = if (paused) "继续" else "暂停"
             builder.addAction(0, pauseLabel, actionPendingIntent(11, ACTION_TOGGLE_PAUSE))
         } else {
             val expandLabel = if (expanded) "收起" else "展开"
@@ -1302,12 +1502,15 @@ class FloatingCameraService : LifecycleService() {
         }
 
         views?.let { overlay ->
+            overlay.cancelAllAnimations()
+            overlay.setOutsideTouchListener(null)
             runCatching { sessionManager.detachPreviewSurface(overlay.previewSurface) }
             runCatching { windowManager.removeView(overlay.rootView) }
         }
         views = null
         layoutParams = null
-        expanded = false
+        displayState = OverlayDisplayState.DOCKED
+        wasAnyRecordingActive = false
 
         if (!skipCameraUnbind) {
             sessionManager.unbindOverlayGracefully()
@@ -1333,6 +1536,7 @@ class FloatingCameraService : LifecycleService() {
 
         private const val VOLUME_DOUBLE_TAP_MS = 320L
         private const val CHORD_WINDOW_MS = 300L
+        private const val DOCK_MENU_AUTO_HIDE_MS = 7_000L
         private const val STEALTH_AUTO_HIDE_MS = 15_000L
         private const val IDLE_CAMERA_RELEASE_MS = 180_000L
 

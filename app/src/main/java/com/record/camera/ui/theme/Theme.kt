@@ -81,12 +81,18 @@ object CameraOverlayColors {
  */
 object VelumViewColors {
     const val AMBER = 0xFFF59E0B.toInt()
+    const val AMBER_SOFT = 0x33F59E0B
     const val CRIMSON = 0xFFEF4444.toInt()
+    const val CRIMSON_SOFT = 0x33EF4444
+    const val EMERALD = 0xFF10B981.toInt()
+    const val EMERALD_SOFT = 0x3010B981
     const val OBSIDIAN = 0xFF09090B.toInt()
     const val WHITE = 0xFFFFFFFF.toInt()
 
     const val DARK_CARD_BG = 0xF5131317.toInt()
+    const val DARK_RAIL_BG = 0xEB111116.toInt()
     const val DARK_STROKE = 0x24FFFFFF
+    const val DARK_RAIL_STROKE = 0x2CFFFFFF
     const val DARK_TEXT = 0xFFF4F4F6.toInt()
     const val DARK_TEXT_DIM = 0xA6FFFFFF.toInt()
 }

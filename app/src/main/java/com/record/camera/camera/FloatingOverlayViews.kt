@@ -1,6 +1,10 @@
 package com.record.camera.camera
 
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.Rect
@@ -23,7 +27,6 @@ import com.record.camera.R
 import com.record.camera.ui.theme.VelumViewColors
 import com.record.camera.util.Formatters
 import java.util.Locale
-import kotlin.math.abs
 
 /**
  * Builds, styles, animates, and renders the programmatic View hierarchy of [FloatingCameraService].
@@ -55,10 +58,12 @@ internal class FloatingOverlayViews(
 
     // Docked views
     val tabView: FrameLayout
-    val dockMenu: LinearLayout
-    private val dockStatusText: TextView
+    val dockMenuView: FloatingDockMenuView
+    val dockMenu: View get() = dockMenuView.rootView
     private val stealthLine: View
+    private var stealthBreathingAnimator: ObjectAnimator? = null
     private val standardCapsule: FrameLayout
+    private val capsuleModeIcon: ImageView
     private val capsuleRecordDot: View
 
     // Expanded panel views
@@ -82,13 +87,13 @@ internal class FloatingOverlayViews(
     private val autoCaptureChip: TextView
     private val actionLeftChip: TextView
     private val shutterInner: View
-    private val dockModeButtons = mutableMapOf<CaptureMode, TextView>()
 
     val rootView: FrameLayout
 
     var isOptionsMenuOpen: Boolean = false
         private set
-    private var lastRenderedRecording: Boolean = false
+    private var onOutsideTouch: (() -> Unit)? = null
+    private var lastStealthLineStateKey: String = ""
 
     init {
         // --- 1. Docked tab ---------------------------------------------------
@@ -121,9 +126,9 @@ internal class FloatingOverlayViews(
             }
             elevation = dp(8f).toFloat()
         }
-        val camIcon = ImageView(context).apply {
-            setImageResource(R.drawable.ic_float_camera)
-            setColorFilter(COLOR_TEXT)
+        capsuleModeIcon = ImageView(context).apply {
+            setImageResource(R.drawable.ic_float_mode_photo)
+            imageTintList = ColorStateList.valueOf(COLOR_TEXT)
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             layoutParams = FrameLayout.LayoutParams(dp(20f), dp(20f), Gravity.CENTER)
         }
@@ -138,39 +143,17 @@ internal class FloatingOverlayViews(
                 marginEnd = dp(7f)
             }
         }
-        standardCapsule.addView(camIcon)
+        standardCapsule.addView(capsuleModeIcon)
         standardCapsule.addView(capsuleRecordDot)
         tab.addView(standardCapsule)
         tabView = tab
 
-        dockMenu = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(6f), dp(6f), dp(6f), dp(6f))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(14f).toFloat()
-                setColor(0xE6101016.toInt())
-                setStroke(dp(1f).coerceAtLeast(1), COLOR_CARD_STROKE)
-            }
-            visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(dp(88f), dp(174f))
-        }
-        dockStatusText = TextView(context).apply {
-            textSize = 10f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(COLOR_TEXT_DIM)
-            maxLines = 1
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(28f)
-            )
-        }
-        dockMenu.addView(dockStatusText)
-        dockMenu.addView(buildDockButton("模式") { callbacks.onCycleCaptureMode() })
-        dockMenu.addView(buildDockButton("前后摄") { callbacks.onSwitchLens() })
-        dockMenu.addView(buildDockButton("窗口") { callbacks.onOpenPanel() })
+        dockMenuView = FloatingDockMenuView(
+            context = context,
+            onCycleMode = { callbacks.onCycleCaptureMode() },
+            onSwitchLens = { callbacks.onSwitchLens() },
+            onOpenPanel = { callbacks.onOpenPanel() }
+        )
 
         // --- 2. Expanded panel -----------------------------------------------
         panelView = LinearLayout(context).apply {
@@ -196,6 +179,7 @@ internal class FloatingOverlayViews(
         statusText = TextView(context).apply {
             textSize = 11.5f
             typeface = Typeface.DEFAULT_BOLD
+            fontFeatureSettings = "tnum"
             setTextColor(COLOR_TEXT)
             gravity = Gravity.CENTER
             maxLines = 1
@@ -383,92 +367,52 @@ internal class FloatingOverlayViews(
         panelView.addView(previewWrapper)
         panelView.addView(controlsBar)
 
-        rootView = FrameLayout(context).apply {
+        rootView = object : FrameLayout(context) {
+            @SuppressLint("ClickableViewAccessibility")
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                    onOutsideTouch?.invoke()
+                    return true
+                }
+                return super.onTouchEvent(event)
+            }
+        }.apply {
+            clipChildren = false
+            clipToPadding = false
             addView(tabView)
             addView(dockMenu)
             addView(panelView)
         }
     }
 
-    private fun buildDockButton(label: String, onClick: () -> Unit): TextView {
-        return TextView(context).apply {
-            text = label
-            textSize = 11f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(COLOR_TEXT)
-            setPadding(dp(7f), dp(6f), dp(7f), dp(6f))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                0,
-                1f
-            ).apply {
-                topMargin = dp(2f)
-                bottomMargin = dp(2f)
-            }
-            background = pillDrawable(0x20FFFFFF)
-            setOnClickListener { onClick() }
-        }
+    fun setOutsideTouchListener(listener: (() -> Unit)?) {
+        onOutsideTouch = listener
     }
 
-    fun setDockMenuOpen(open: Boolean) {
+    fun setDockMenuOpen(open: Boolean, dockSide: Int = FloatingCameraPrefs.SIDE_RIGHT) {
+        dockMenuView.applyDockSide(dockSide == FloatingCameraPrefs.SIDE_LEFT)
         dockMenu.visibility = if (open) View.VISIBLE else View.GONE
         tabView.visibility = if (open) View.GONE else View.VISIBLE
-    }
-
-    fun renderDockMenu(mode: CaptureMode, lensLabel: String) {
-        dockStatusText.text = modeLabel(mode) + " · " + lensLabel
+        if (open) {
+            stopStealthBreathing()
+        }
     }
 
     fun setDockMenuSwipeHandler(onSwipeToDock: () -> Unit) {
-        for (index in 1 until dockMenu.childCount) {
-            val child = dockMenu.getChildAt(index)
-            var downX = 0f
-            var downY = 0f
-            var moved = false
-            child.setOnTouchListener { view, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        downX = event.rawX
-                        downY = event.rawY
-                        moved = false
-                        true
-                    }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = event.rawX - downX
-                        val dy = event.rawY - downY
-                        if (abs(dx) > dp(8f) || abs(dy) > dp(8f)) moved = true
-                        val inward = if (callbacksSideIsLeft()) dx < -dp(8f) else dx > dp(8f)
-                        if (inward && abs(dx) > abs(dy) * 1.2f) {
-                            onSwipeToDock()
-                            true
-                        } else {
-                            true
-                        }
-                    }
-                    MotionEvent.ACTION_UP -> {
-                        if (!moved) view.performClick()
-                        true
-                    }
-                    MotionEvent.ACTION_CANCEL -> true
-                    else -> true
-                }
-            }
-        }
+        dockMenuView.setSwipeDismissHandler(onSwipeToDock)
     }
-
-    private var callbacksSideIsLeft: () -> Boolean = { false }
 
     fun setDockMenuSideProvider(provider: () -> Boolean) {
-        callbacksSideIsLeft = provider
+        dockMenuView.setSideProvider(provider)
     }
 
-    private fun modeLabel(mode: CaptureMode): String {
-        return when (mode) {
-            CaptureMode.PHOTO -> "拍照"
-            CaptureMode.VIDEO -> "录像"
-            CaptureMode.AUDIO -> "录音"
-        }
+    fun cancelAllAnimations() {
+        stopStealthBreathing()
+        dockMenuView.cancelAnimations()
+        stealthLine.animate().cancel()
+        standardCapsule.animate().cancel()
+        panelView.animate().cancel()
+        tabView.animate().cancel()
     }
 
     fun setOptionsMenuOpen(open: Boolean) {
@@ -483,7 +427,9 @@ internal class FloatingOverlayViews(
     fun applyDockedVisuals(
         dockSide: Int,
         isStealthMode: Boolean,
-        isRecordingActive: Boolean
+        isRecordingActive: Boolean,
+        isRecordingPaused: Boolean = false,
+        isBursting: Boolean = false
     ) {
         val isLeft = dockSide == FloatingCameraPrefs.SIDE_LEFT
         val edgeGravity = Gravity.CENTER_VERTICAL or if (isLeft) Gravity.START else Gravity.END
@@ -493,8 +439,13 @@ internal class FloatingOverlayViews(
             lp.gravity = edgeGravity
             stealthLine.layoutParams = lp
         }
-        stealthLine.background = stealthLineDrawable(isRecordingActive)
-        stealthLine.alpha = if (isRecordingActive) STEALTH_LINE_RECORD_ALPHA else STEALTH_LINE_IDLE_ALPHA
+        updateStealthLineAppearance(
+            isStealthMode = isStealthMode,
+            isRecordingActive = isRecordingActive,
+            isRecordingPaused = isRecordingPaused,
+            isBursting = isBursting,
+            force = true
+        )
 
         standardCapsule.visibility = if (isStealthMode) View.GONE else View.VISIBLE
         (standardCapsule.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
@@ -535,19 +486,32 @@ internal class FloatingOverlayViews(
         autoCaptureChip.setTextColor(COLOR_AMBER)
     }
 
-    fun showDockedPressFeedback(isStealthMode: Boolean) {
+    fun showDockedPressFeedback(isStealthMode: Boolean, mode: CaptureMode) {
         if (isStealthMode) {
-            stealthLine.animate().alpha(0.82f).setDuration(60).start()
+            stopStealthBreathing()
+            stealthLine.animate().cancel()
+            stealthLine.background = stealthLineColorDrawable(modeAccentColor(mode))
+            stealthLine.animate().alpha(0.90f).setDuration(60).start()
         } else {
             standardCapsule.animate().scaleX(0.94f).scaleY(0.94f).setDuration(60).start()
         }
     }
 
-    fun restoreDockedTouchVisual(isRecordingActive: Boolean) {
-        stealthLine.animate()
-            .alpha(if (isRecordingActive) STEALTH_LINE_RECORD_ALPHA else STEALTH_LINE_IDLE_ALPHA)
-            .setDuration(140)
-            .start()
+    fun restoreDockedTouchVisual(
+        isStealthMode: Boolean,
+        isRecordingActive: Boolean,
+        isRecordingPaused: Boolean,
+        isBursting: Boolean
+    ) {
+        if (isStealthMode) {
+            updateStealthLineAppearance(
+                isStealthMode = true,
+                isRecordingActive = isRecordingActive,
+                isRecordingPaused = isRecordingPaused,
+                isBursting = isBursting,
+                force = true
+            )
+        }
         standardCapsule.animate().scaleX(1f).scaleY(1f).setDuration(100).start()
     }
 
@@ -556,25 +520,103 @@ internal class FloatingOverlayViews(
         peakAlpha: Float,
         settleMs: Long,
         isStealthMode: Boolean,
-        expanded: Boolean,
-        isRecordingActiveProvider: () -> Boolean
+        isDockedVisible: Boolean,
+        isRecordingActiveProvider: () -> Boolean,
+        isRecordingPausedProvider: () -> Boolean
     ) {
-        if (!isStealthMode || expanded) return
+        if (!isStealthMode || !isDockedVisible) return
+        stopStealthBreathing()
         stealthLine.animate().cancel()
-        stealthLine.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(STEALTH_LINE_W_DP / 2f).toFloat()
-            setColor(color)
-        }
+        stealthLine.background = stealthLineColorDrawable(color)
         stealthLine.alpha = peakAlpha
-        val targetAlpha = if (isRecordingActiveProvider()) STEALTH_LINE_RECORD_ALPHA else STEALTH_LINE_IDLE_ALPHA
+        val recording = isRecordingActiveProvider()
+        val paused = isRecordingPausedProvider()
+        val targetAlpha = when {
+            recording && paused -> STEALTH_LINE_PAUSED_ALPHA
+            recording -> STEALTH_LINE_RECORD_ALPHA
+            else -> STEALTH_LINE_IDLE_ALPHA
+        }
         stealthLine.animate()
             .alpha(targetAlpha)
             .setDuration(settleMs)
             .withEndAction {
-                stealthLine.background = stealthLineDrawable(isRecordingActiveProvider())
+                updateStealthLineAppearance(
+                    isStealthMode = isStealthMode,
+                    isRecordingActive = isRecordingActiveProvider(),
+                    isRecordingPaused = isRecordingPausedProvider(),
+                    isBursting = false,
+                    force = true
+                )
             }
             .start()
+    }
+
+    private fun updateStealthLineAppearance(
+        isStealthMode: Boolean,
+        isRecordingActive: Boolean,
+        isRecordingPaused: Boolean,
+        isBursting: Boolean,
+        force: Boolean = false
+    ) {
+        val visible = isStealthMode && tabView.visibility == View.VISIBLE
+        val stateKey = "$visible/$isRecordingActive/$isRecordingPaused/$isBursting"
+        if (!force && stateKey == lastStealthLineStateKey) return
+        lastStealthLineStateKey = stateKey
+
+        if (!visible) {
+            stopStealthBreathing()
+            return
+        }
+
+        stealthLine.animate().cancel()
+        when {
+            isRecordingActive && !isRecordingPaused -> {
+                stealthLine.background = stealthLineColorDrawable(COLOR_CRIMSON)
+                ensureStealthBreathing()
+            }
+            isRecordingActive && isRecordingPaused -> {
+                stopStealthBreathing()
+                stealthLine.background = stealthLineColorDrawable(COLOR_AMBER)
+                stealthLine.alpha = STEALTH_LINE_PAUSED_ALPHA
+            }
+            isBursting -> {
+                stopStealthBreathing()
+                stealthLine.background = stealthLineColorDrawable(COLOR_AMBER)
+                stealthLine.alpha = 0.90f
+            }
+            else -> {
+                stopStealthBreathing()
+                stealthLine.background = stealthLineColorDrawable(COLOR_WHITE)
+                stealthLine.alpha = STEALTH_LINE_IDLE_ALPHA
+            }
+        }
+    }
+
+    private fun ensureStealthBreathing() {
+        if (stealthBreathingAnimator?.isRunning == true) return
+        stealthBreathingAnimator?.cancel()
+        stealthBreathingAnimator = ObjectAnimator.ofFloat(
+            stealthLine,
+            View.ALPHA,
+            STEALTH_LINE_RECORD_ALPHA,
+            0.38f
+        ).apply {
+            duration = 920L
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            start()
+        }
+    }
+
+    private fun stopStealthBreathing() {
+        stealthBreathingAnimator?.cancel()
+        stealthBreathingAnimator = null
+    }
+
+    private fun modeAccentColor(mode: CaptureMode): Int = when (mode) {
+        CaptureMode.PHOTO -> COLOR_AMBER
+        CaptureMode.VIDEO -> COLOR_CRIMSON
+        CaptureMode.AUDIO -> COLOR_EMERALD
     }
 
     fun flashShutterOverlay() {
@@ -615,12 +657,16 @@ internal class FloatingOverlayViews(
 
     fun render(
         state: CameraSessionState,
+        audioState: AudioRecordingState,
         isStealthMode: Boolean,
         isBursting: Boolean,
         burstCount: Int,
         transientStatus: String?
-    ) {
-        val recording = state.isRecording || state.isStartingRecording
+    ): Boolean {
+        val videoRecording = state.isRecording || state.isStartingRecording
+        val audioRecording = audioState.isRecording || audioState.isStarting
+        val anyRecording = videoRecording || audioRecording
+        val anyPaused = (state.isRecording && state.isPaused) || (audioState.isRecording && audioState.isPaused)
 
         statusText.text = when {
             transientStatus != null -> transientStatus
@@ -634,28 +680,58 @@ internal class FloatingOverlayViews(
                 val dur = Formatters.formatDuration(state.recordingDurationMs)
                 if (state.isPaused) "‖ $dur" else "● $dur"
             }
+            audioState.isStarting -> if (isStealthMode) "…" else "启动录音…"
+            audioState.isRecording -> {
+                val dur = Formatters.formatDuration(audioState.durationMs)
+                if (audioState.isPaused) "‖ $dur" else "● $dur"
+            }
             isStealthMode -> when (state.captureMode) {
                 CaptureMode.PHOTO -> "照片"
                 CaptureMode.VIDEO -> "录像"
                 CaptureMode.AUDIO -> "录音"
             }
             state.captureMode == CaptureMode.VIDEO -> "录像模式"
+            state.captureMode == CaptureMode.AUDIO -> "录音模式"
             else -> "照片 · 长按连拍"
         }
         statusText.setTextColor(
             when {
-                state.isRecording && !state.isPaused && !isStealthMode -> COLOR_CRIMSON
+                anyRecording && !anyPaused && !isStealthMode -> COLOR_CRIMSON
+                anyRecording && anyPaused -> COLOR_AMBER
                 isStealthMode -> COLOR_TEXT_DIM
                 else -> COLOR_TEXT
             }
         )
 
-        if (recording != lastRenderedRecording) {
-            lastRenderedRecording = recording
-            stealthLine.background = stealthLineDrawable(recording)
-            stealthLine.alpha = if (recording) STEALTH_LINE_RECORD_ALPHA else STEALTH_LINE_IDLE_ALPHA
+        updateStealthLineAppearance(
+            isStealthMode = isStealthMode,
+            isRecordingActive = anyRecording,
+            isRecordingPaused = anyPaused,
+            isBursting = isBursting
+        )
+
+        capsuleModeIcon.setImageResource(
+            when (state.captureMode) {
+                CaptureMode.PHOTO -> R.drawable.ic_float_mode_photo
+                CaptureMode.VIDEO -> R.drawable.ic_float_mode_video
+                CaptureMode.AUDIO -> R.drawable.ic_float_mode_audio
+            }
+        )
+        capsuleModeIcon.imageTintList = ColorStateList.valueOf(
+            when {
+                anyRecording && !anyPaused -> COLOR_CRIMSON
+                anyRecording && anyPaused -> COLOR_AMBER
+                state.captureMode == CaptureMode.AUDIO -> COLOR_EMERALD
+                else -> COLOR_TEXT
+            }
+        )
+        capsuleRecordDot.visibility = if (anyRecording) View.VISIBLE else View.GONE
+        if (anyRecording) {
+            capsuleRecordDot.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (anyPaused) COLOR_AMBER else COLOR_CRIMSON)
+            }
         }
-        capsuleRecordDot.visibility = if (recording) View.VISIBLE else View.GONE
 
         zoomChip.text = String.format(Locale.US, "%.1fx", state.currentZoomRatio)
 
@@ -663,8 +739,13 @@ internal class FloatingOverlayViews(
             actionLeftChip.text = if (state.isPaused) "继续" else "暂停"
             actionLeftChip.background = pillDrawable(if (state.isPaused) COLOR_AMBER else COLOR_PAUSE_BG)
             actionLeftChip.setTextColor(if (state.isPaused) COLOR_OBSIDIAN else COLOR_WHITE)
+        } else if (state.captureMode == CaptureMode.AUDIO && audioState.isRecording) {
+            actionLeftChip.text = if (audioState.isPaused) "继续" else "暂停"
+            actionLeftChip.background = pillDrawable(if (audioState.isPaused) COLOR_AMBER else COLOR_PAUSE_BG)
+            actionLeftChip.setTextColor(if (audioState.isPaused) COLOR_OBSIDIAN else COLOR_WHITE)
         } else {
             val video = state.captureMode == CaptureMode.VIDEO
+            val audio = state.captureMode == CaptureMode.AUDIO
             actionLeftChip.text = when (state.captureMode) {
                 CaptureMode.PHOTO -> "照片"
                 CaptureMode.VIDEO -> "录像"
@@ -674,19 +755,33 @@ internal class FloatingOverlayViews(
                 when {
                     isStealthMode -> COLOR_STEALTH_CHIP_BG
                     video -> COLOR_CRIMSON
+                    audio -> COLOR_EMERALD
                     else -> COLOR_AMBER
                 }
             )
             actionLeftChip.setTextColor(
                 when {
-                    isStealthMode -> if (video) COLOR_CRIMSON else COLOR_TEXT
+                    isStealthMode -> when {
+                        video -> COLOR_CRIMSON
+                        audio -> COLOR_EMERALD
+                        else -> COLOR_TEXT
+                    }
                     video -> COLOR_WHITE
                     else -> COLOR_OBSIDIAN
                 }
             )
         }
 
-        renderShutter(state, isStealthMode, isBursting, recording)
+        val shutterRecording = videoRecording || (state.captureMode == CaptureMode.AUDIO && audioRecording)
+        renderShutter(state, isStealthMode, isBursting, shutterRecording)
+
+        return dockMenuView.render(
+            cameraState = state,
+            audioState = audioState,
+            isBursting = isBursting,
+            burstCount = burstCount,
+            transientStatus = transientStatus
+        )
     }
 
     private fun renderShutter(
@@ -771,10 +866,13 @@ internal class FloatingOverlayViews(
         setColor(COLOR_OVERLAY_PILL)
     }
 
-    private fun stealthLineDrawable(recording: Boolean): GradientDrawable = GradientDrawable().apply {
+    private fun stealthLineDrawable(recording: Boolean): GradientDrawable =
+        stealthLineColorDrawable(if (recording) COLOR_CRIMSON else COLOR_WHITE)
+
+    private fun stealthLineColorDrawable(color: Int): GradientDrawable = GradientDrawable().apply {
         shape = GradientDrawable.RECTANGLE
         cornerRadius = dp(STEALTH_LINE_W_DP / 2f).toFloat()
-        setColor(if (recording) COLOR_CRIMSON else COLOR_WHITE)
+        setColor(color)
     }
 
     private fun capsuleDrawable(isLeft: Boolean): GradientDrawable = GradientDrawable().apply {
@@ -799,7 +897,8 @@ internal class FloatingOverlayViews(
         private const val STEALTH_LINE_W_DP = 4.5f
         private const val STEALTH_LINE_H_DP = 68f
         private const val STEALTH_LINE_IDLE_ALPHA = 0.45f
-        private const val STEALTH_LINE_RECORD_ALPHA = 0.78f
+        private const val STEALTH_LINE_RECORD_ALPHA = 0.86f
+        private const val STEALTH_LINE_PAUSED_ALPHA = 0.72f
         private const val CAPSULE_W_DP = 38f
         private const val CAPSULE_H_DP = 58f
 
@@ -814,6 +913,7 @@ internal class FloatingOverlayViews(
         const val COLOR_TEXT_DIM = VelumViewColors.DARK_TEXT_DIM
         const val COLOR_AMBER = VelumViewColors.AMBER
         const val COLOR_CRIMSON = VelumViewColors.CRIMSON
+        const val COLOR_EMERALD = VelumViewColors.EMERALD
         const val COLOR_OBSIDIAN = VelumViewColors.OBSIDIAN
         const val COLOR_WHITE = VelumViewColors.WHITE
     }

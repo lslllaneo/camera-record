@@ -38,9 +38,24 @@ internal class FloatingWindowLayout(
     fun dockedHeightPx(isStealthMode: Boolean): Int =
         dp(if (isStealthMode) STEALTH_TAB_H_DP else STANDARD_TAB_H_DP)
 
-    fun dockMenuWidthPx(): Int = dp(88f)
+    fun dockMenuWidthPx(): Int = dp(FloatingDockMenuView.WINDOW_WIDTH_DP)
 
-    fun dockMenuHeightPx(): Int = dp(174f)
+    fun dockMenuHeightPx(hasLiveStatus: Boolean = false): Int =
+        dp(
+            if (hasLiveStatus) {
+                FloatingDockMenuView.WINDOW_HEIGHT_LIVE_DP
+            } else {
+                FloatingDockMenuView.WINDOW_HEIGHT_IDLE_DP
+            }
+        )
+
+    fun setWatchOutsideTouch(lp: WindowManager.LayoutParams, enabled: Boolean) {
+        lp.flags = if (enabled) {
+            lp.flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        } else {
+            lp.flags and WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH.inv()
+        }
+    }
 
     fun createWindowParams(isStealthMode: Boolean): WindowManager.LayoutParams {
         return WindowManager.LayoutParams(
@@ -128,21 +143,26 @@ internal class FloatingWindowLayout(
         clampDockedY(lp, isStealthMode)
     }
 
-    fun applyDockMenuParams(lp: WindowManager.LayoutParams, dockSide: Int, centerY: Int?) {
+    fun applyDockMenuParams(
+        lp: WindowManager.LayoutParams,
+        dockSide: Int,
+        centerY: Int?,
+        hasLiveStatus: Boolean
+    ) {
         val physical = physicalRect()
         val center = centerY ?: (lp.y + lp.height / 2)
         val w = dockMenuWidthPx()
-        val h = dockMenuHeightPx()
+        val h = dockMenuHeightPx(hasLiveStatus)
         lp.width = w
         lp.height = h
         lp.x = if (dockSide == FloatingCameraPrefs.SIDE_LEFT) physical.left else physical.right - w
         lp.y = center - h / 2
-        clampDockMenuY(lp)
+        clampDockMenuY(lp, hasLiveStatus)
     }
 
-    fun clampDockMenuY(lp: WindowManager.LayoutParams) {
+    fun clampDockMenuY(lp: WindowManager.LayoutParams, hasLiveStatus: Boolean = false) {
         val safe = safeRect()
-        lp.y = lp.y.coerceIn(safe.top, (safe.bottom - dockMenuHeightPx()).coerceAtLeast(safe.top))
+        lp.y = lp.y.coerceIn(safe.top, (safe.bottom - dockMenuHeightPx(hasLiveStatus)).coerceAtLeast(safe.top))
     }
 
     fun clampDockedY(lp: WindowManager.LayoutParams, isStealthMode: Boolean) {
