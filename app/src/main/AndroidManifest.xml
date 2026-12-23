@@ -57,12 +57,17 @@
         <activity
             android:name=".TileMenuActivity"
             android:excludeFromRecents="true"
-            android:exported="false"
+            android:exported="true"
             android:launchMode="singleInstance"
             android:noHistory="true"
             android:showWhenLocked="true"
             android:taskAffinity=""
-            android:theme="@style/Theme.Velum.TileMenu" />
+            android:theme="@style/Theme.Velum.TileMenu">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <service
             android:name=".camera.CameraRecordingService"

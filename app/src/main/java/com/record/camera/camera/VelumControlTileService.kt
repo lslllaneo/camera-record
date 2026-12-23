@@ -8,15 +8,16 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.record.camera.R
-import com.record.camera.TileMenuActivity
+import com.record.camera.ShortcutDispatchActivity
 import com.record.camera.VelumApplication
+import com.record.camera.util.showShortToast
 
 /**
  * Unified Quick Settings Tile ("Velum") in the pull-down Control Center.
  *
- * Displays live running state/subtitle and launches the top-anchored Control Center style
- * [TileMenuActivity] card (4 actions: 盲拍 / 后台录像 / 悬浮窗 / 主界面), supporting direct
- * lock-screen interaction via `showWhenLocked` without `TileService.showDialog` collapse issues.
+ * - Tap: toggles the floating camera window directly (default action).
+ * - Long-press: launches [com.record.camera.TileMenuActivity] via Android's
+ *   `ACTION_QS_TILE_PREFERENCES` intent filter for full control options.
  */
 class VelumControlTileService : TileService() {
 
@@ -31,8 +32,31 @@ class VelumControlTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        syncTile()
-        launchMenuCard()
+        val status = CameraServiceCoordinator.queryStatus(sessionManager, audioManager)
+        when {
+            status.floating -> {
+                FloatingCameraService.requestStop(this)
+                syncTile()
+            }
+
+            status.recording -> {
+                showShortToast("后台录像进行中，长按磁贴可打开菜单")
+                syncTile()
+            }
+
+            isLocked -> {
+                unlockAndRun {
+                    val current = CameraServiceCoordinator.queryStatus(sessionManager, audioManager)
+                    if (!current.floating && !current.recording) {
+                        launchFloatingCamera()
+                    }
+                }
+            }
+
+            else -> {
+                launchFloatingCamera()
+            }
+        }
     }
 
     private fun syncTile() {
@@ -88,14 +112,15 @@ class VelumControlTileService : TileService() {
     }
 
     @SuppressLint("StartActivityAndCollapseDeprecated")
-    private fun launchMenuCard() {
-        val intent = Intent(this, TileMenuActivity::class.java).apply {
+    private fun launchFloatingCamera() {
+        val intent = Intent(this, ShortcutDispatchActivity::class.java).apply {
+            action = ShortcutDispatchActivity.ACTION_TOGGLE_FLOATING_CAMERA
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val pendingIntent = PendingIntent.getActivity(
                 this,
-                REQ_TILE_MENU,
+                REQ_TILE_FLOATING,
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
@@ -107,6 +132,6 @@ class VelumControlTileService : TileService() {
     }
 
     companion object {
-        private const val REQ_TILE_MENU = 4100
+        private const val REQ_TILE_FLOATING = 4100
     }
 }

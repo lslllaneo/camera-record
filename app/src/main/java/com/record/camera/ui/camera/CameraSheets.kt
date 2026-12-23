@@ -666,7 +666,7 @@ internal fun CameraSettingsSheet(
                     SettingsLinkRow(
                         icon = Icons.Rounded.DashboardCustomize,
                         title = "下拉快捷磁贴",
-                        subtitle = "添加 Velum 磁贴到控制中心，支持锁屏快捷操作",
+                        subtitle = "单击开关悬浮窗，长按展开控制菜单",
                         onClick = {
                             onDismiss()
                             onRequestAddQuickTile()
